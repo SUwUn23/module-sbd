@@ -29,9 +29,10 @@ Ký tự đặc biệt trong `result.text`:
 ```
 sbd/
   locate.py      Định vị lưới SBD, tự cắt vùng SBD, phát hiện ảnh lộn ngược
-  recognize.py   Tính mật độ tô từng ô, xuất toạ độ + chuỗi SBD
-  visualize.py   Vẽ khung lưới, tâm các ô được tô lên ảnh
+  recognize.py   Tính mật độ tô từng ô, xuất toạ độ + chuỗi SBD, cảnh báo
+  visualize.py   Vẽ khung lưới, khoanh các ô được tô lên ảnh
   cli.py         Giao diện dòng lệnh (python -m sbd.cli)
+  gui.py         Giao diện đồ hoạ tkinter (python -m sbd.gui)
 samples/         Ảnh mẫu và ảnh demo kết quả
 docs/
   CO_SO_LY_THUYET.md  Cơ sở lý thuyết: xử lý ảnh, Python, OpenCV
@@ -52,6 +53,10 @@ python -m venv .venv
 pip install -r requirements.txt        # chỉ chạy module
 pip install -r requirements-dev.txt    # thêm pytest để chạy kiểm thử
 ```
+
+Giao diện đồ hoạ dùng `tkinter` (có sẵn trong bản Python cài đặt tiêu chuẩn trên
+Windows/macOS; trên Ubuntu cần `sudo apt install python3-tk`). Nếu Python đang dùng
+không có `tkinter`, hãy tạo lại `.venv` từ bản Python có `tkinter`.
 
 ## 4. Cách sử dụng
 
@@ -128,17 +133,47 @@ Mã thoát: `0` thành công, `1` không tìm thấy lưới hoặc không đọ
 (`SBDNotFoundError` / `SBDUnreadableError`), `2` không đọc/ghi được ảnh (kể cả tệp rỗng).
 Ảnh demo: `samples/demo_sample.png`, `samples/demo_full_sheet.png`.
 
-### 4.4. API
+### 4.4. Giao diện đồ hoạ (`python -m sbd.gui`)
+
+```bash
+python -m sbd.gui
+```
+
+Cửa sổ gồm:
+
+- **Nút "Chọn ảnh..."** và 3 lựa chọn chế độ: **Tự nhận biết** (mặc định, tự phân
+  biệt ảnh cả tờ hay vùng đã cắt), **Ảnh cả tờ**, **Vùng đã cắt**.
+- **Ảnh gốc** có khung lưới (xanh) và **khoanh đỏ các ô được tô** (kèm nhãn `cột:hàng`).
+- **Ảnh vùng số báo danh đã cắt** (với ảnh cả tờ là vùng cắt quanh lưới; với ảnh đã
+  cắt sẵn thì chính là ảnh đầu vào), cũng được khoanh các ô được tô.
+- **Số báo danh chữ lớn** (xanh khi đủ 6 chữ số; cam khi có `?`/`*`).
+- **Cảnh báo rõ ràng** (khung màu):
+  - cam: cột bỏ trống (`?`), cột bị tô nhiều ô (`*`, hoặc tạm chọn ô đậm hơn hẳn
+    nhưng nhắc kiểm tra lại);
+  - đỏ: không tìm thấy lưới số báo danh, ảnh xám/quá nhiều ô đánh dấu
+    (`SBDUnreadableError`), không đọc được tệp ảnh;
+  - xanh: không có cảnh báo.
+- **Bảng toạ độ** các ô được đánh dấu: Cột, Hàng (chữ số), x, y, Mật độ tô.
+- **Dòng trạng thái**: chế độ đã dùng (tự nhận biết → ảnh cả tờ / vùng đã cắt),
+  vùng SBD đã cắt `x, y, w, h`, số ô được đánh dấu.
+
+Hình ảnh được hiển thị bằng `tk.PhotoImage` với dữ liệu PPM dựng từ mảng OpenCV nên
+không cần cài thêm Pillow. Phần nhận diện và logic cảnh báo nằm ở
+`recognize_auto` / `result_warnings` (không phụ thuộc tkinter), giao diện chỉ hiển thị.
+
+### 4.5. API
 
 | Hàm / lớp | Ý nghĩa |
 |---|---|
 | `recognize_sbd(image) -> SBDResult` | Nhận diện trên ảnh vùng SBD đã cắt |
 | `recognize_sheet(image) -> SBDResult` | Tự xác định vùng SBD từ ảnh tờ phiếu rồi nhận diện |
+| `recognize_auto(image) -> SBDResult` | Tự nhận biết ảnh cả tờ hay vùng đã cắt rồi nhận diện |
+| `result_warnings(result) -> list[str]` | Cảnh báo: cột bỏ trống, cột bị tô nhiều ô |
 | `find_sbd_grid(image) -> Grid \| None` | Định vị lưới SBD 6 cột (4 góc, các đường kẻ) |
 | `locate_sbd_region(image) -> (x, y, w, h)` | Hộp bao vùng SBD (có lề) |
 | `crop_sbd_region(image) -> ndarray` | Ảnh vùng SBD đã cắt |
 | `is_upside_down(image, grid) -> bool` | Đoán ảnh tờ phiếu bị xoay 180° |
-| `draw_result(image, result) -> ndarray` | Vẽ kết quả lên ảnh |
+| `draw_result(image, result, offset=(0, 0), show_text=True) -> ndarray` | Vẽ khung lưới, khoanh ô được tô (và chuỗi SBD) lên ảnh |
 | `SBDNotFoundError` | Ảnh không có lưới SBD 6 cột |
 | `SBDUnreadableError` | Có lưới nhưng quá nhiều ô bị đánh dấu (ảnh mất màu mực in) |
 | `SBDResult.to_dict()` | Chuyển kết quả sang `dict` (in JSON) |
@@ -245,7 +280,7 @@ Mã thoát: `0` thành công, `1` không tìm thấy lưới hoặc không đọ
 python -m pytest -q
 ```
 
-Kết quả: **53 passed**. Nội dung chính:
+Kết quả: **68 passed**. Nội dung chính:
 
 - `tests/test_recognize.py`
   - phiếu tổng hợp: đúng chuỗi, đúng toạ độ tâm vết tô (sai số ≤ 3 px), ô trống ≈ 0;
@@ -273,6 +308,14 @@ Kết quả: **53 passed**. Nội dung chính:
 - `tests/test_cli.py`
   - in kết quả mẫu, chế độ `--sheet --json --out`, tệp rỗng/không tồn tại → mã thoát 2,
     ảnh không có lưới hoặc phiếu xám → mã thoát 1.
+- `tests/test_gui.py`
+  - `recognize_auto`: ảnh cả tờ → có `region`; ảnh đã cắt → `region = None`; ảnh chụp
+    màn hình đề bài → cả tờ; ảnh lộn ngược 180° → đúng; không có lưới → lỗi;
+  - `result_warnings`: rỗng khi đủ 6 ô; báo cột bỏ trống (gộp nhiều cột); báo cột tô
+    nhiều ô (`*`, hoặc "tạm chọn hàng … cần kiểm tra lại");
+  - giao diện tkinter (bỏ qua nếu môi trường không có tkinter/màn hình): nạp ảnh cả
+    tờ và vùng đã cắt, đổi chế độ auto/sheet/crop, hiện đúng chữ lớn, bảng toạ độ,
+    cảnh báo bỏ trống/tô 2 ô, báo lỗi khi không có lưới hoặc không đọc được tệp.
 
 Ảnh mẫu trong `samples/`:
 - `sample_screenshot.png`: ảnh chụp màn hình đề bài (chứa lưới mẫu);

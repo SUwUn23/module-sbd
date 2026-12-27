@@ -413,11 +413,12 @@ region_gốc = (W − x_lật − w , H − y_lật − h , w , h)
 
 ```
 sbd/
-  __init__.py     API công khai: recognize_sbd, recognize_sheet, locate_sbd_region, ...
+  __init__.py     API công khai: recognize_sbd, recognize_sheet, recognize_auto, ...
   locate.py       định vị lưới 6 cột + cắt vùng SBD + phát hiện ảnh lộn ngược
-  recognize.py    chấm mật độ tô, độ đậm, tổng hợp chuỗi SBD
-  visualize.py    vẽ kết quả lên ảnh
+  recognize.py    chấm mật độ tô, độ đậm, tổng hợp chuỗi SBD, cảnh báo
+  visualize.py    vẽ khung lưới + khoanh các ô được tô lên ảnh
   cli.py          giao diện dòng lệnh (argparse)
+  gui.py          giao diện đồ hoạ (tkinter)
 ```
 
 Các đặc điểm Python được sử dụng:
@@ -533,9 +534,10 @@ python -m venv .venv
 .venv\Scripts\activate            # Windows; Linux/macOS: source .venv/bin/activate
 pip install -r requirements-dev.txt   # gồm cả requirements.txt và pytest
 
-python -m pytest -q                                   # 53 test
+python -m pytest -q                                   # 68 test
 python -m sbd.cli samples/sample_sbd.png              # SBD: 000319
 python -m sbd.cli samples/full_sheet_marked.png --sheet   # SBD: 240715
+python -m sbd.gui                                     # mở giao diện đồ hoạ
 ```
 
 Đoạn mã minh hoạ đọc ảnh, chạy nhận diện và hiển thị kết quả:
@@ -553,6 +555,43 @@ for m in result.marks:
 
 cv2.imwrite("demo.png", draw_result(img, result))
 ```
+
+### B.6. Giao diện đồ hoạ với tkinter (`sbd/gui.py`)
+
+Giao diện dùng **tkinter** — thư viện chuẩn của Python, không cần cài thêm gói pip
+nào (riêng phần hiển thị ảnh dùng `tk.PhotoImage` với dữ liệu **PPM** dựng trực tiếp
+từ mảng OpenCV, nên không cần Pillow):
+
+```
+rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+ppm = f"P6\n{w} {h}\n255\n".encode("ascii") + rgb.tobytes()
+photo = tk.PhotoImage(data=ppm)        # gắn vào tk.Label(image=photo)
+```
+
+Kiến trúc:
+
+- **Tách logic khỏi giao diện**: `recognize_auto`, `result_warnings`,
+  `draw_result`, `fit_image`, `to_ppm_bytes`, `run_recognition` là các hàm thuần
+  (không phụ thuộc tkinter) nên kiểm thử được không cần màn hình; `SBDApp` chỉ
+  dựng widget và hiển thị.
+- **Các widget chính**:
+  - `tk.Button` "Chọn ảnh..." → `filedialog.askopenfilename` → `read_image`
+    (`np.fromfile` + `cv2.imdecode` để đọc được tên tệp tiếng Việt);
+  - `tk.Radiobutton` với `tk.StringVar` cho chế độ: `auto` / `sheet` / `crop`;
+  - hai `ttk.LabelFrame` chứa `tk.Label` ảnh: ảnh gốc đã khoanh ô và ảnh vùng SBD
+    đã cắt (`fit_image` thu/phóng giữ tỉ lệ, `cv2.resize` với `INTER_AREA`/`INTER_CUBIC`);
+  - `tk.Label` cỡ chữ lớn (Consolas 46 bold) cho chuỗi số báo danh;
+  - `tk.Label` khung cảnh báo (đổi màu nền/chữ theo mức: xanh – cam – đỏ);
+  - `ttk.Treeview` (`show="headings"`) cho bảng toạ độ + `ttk.Scrollbar`;
+  - `tk.Label` dòng trạng thái (chế độ, vùng cắt, số ô đánh dấu).
+- **Luồng xử lý**: `load_image` → `load_array` → `_process` → `run_recognition`
+  → `_show_result` (hoặc `_show_error` khi `SBDNotFoundError`,
+  `SBDUnreadableError`, `ValueError`). Ảnh gốc và ảnh cắt đều được vẽ lại bằng
+  `draw_result(..., offset=..., show_text=False)`; ảnh cắt dùng `offset = (rx, ry)`
+  để trừ đi gốc vùng cắt.
+- **Tự nhận biết ảnh cả tờ hay vùng đã cắt** (`recognize_auto`): dò lưới một lần,
+  so diện tích lưới với diện tích ảnh; nếu lưới chiếm < 50% diện tích ảnh thì coi
+  là ảnh cả tờ (`region` được gắn, tự lật 180° nếu cần), ngược lại là vùng đã cắt.
 
 ---
 

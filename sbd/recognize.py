@@ -43,6 +43,10 @@ INNER_MARGIN = 0.18
 # Cỡ nhân ước lượng nền giấy cục bộ = BACKGROUND_FACTOR * chiều cao ô.
 BACKGROUND_FACTOR = 1.6
 
+# recognize_auto: ảnh được coi là "cả tờ" khi diện tích lưới SBD chiếm chưa tới
+# tỉ lệ này diện tích ảnh; ngược lại coi là ảnh vùng SBD đã cắt.
+AUTO_SHEET_GRID_RATIO = 0.5
+
 
 @dataclass(frozen=True)
 class Mark:
@@ -207,6 +211,15 @@ def _recognize_upside_down(img: np.ndarray) -> SBDResult:
     return result
 
 
+def _recognize_sheet_grid(img: np.ndarray, grid: Grid) -> SBDResult:
+    """Nhận diện trên lưới của ảnh cả tờ: xử lý ảnh lộn ngược và gắn region."""
+    if is_upside_down(img, grid):
+        return _recognize_upside_down(img)
+    result = _recognize_grid(img, grid)
+    result.region = region_from_grid(grid, img.shape)
+    return result
+
+
 def recognize_sheet(image: np.ndarray) -> SBDResult:
     """Tự động xác định vùng số báo danh trên ảnh tờ giấy thi rồi nhận diện.
 
@@ -219,8 +232,59 @@ def recognize_sheet(image: np.ndarray) -> SBDResult:
     grid = find_sbd_grid(img)
     if grid is None:
         raise SBDNotFoundError("Không tìm thấy lưới số báo danh trong ảnh")
-    if is_upside_down(img, grid):
-        return _recognize_upside_down(img)
-    result = _recognize_grid(img, grid)
-    result.region = region_from_grid(grid, img.shape)
-    return result
+    return _recognize_sheet_grid(img, grid)
+
+
+def recognize_auto(image: np.ndarray) -> SBDResult:
+    """Tự nhận biết ảnh cả tờ hay vùng SBD đã cắt rồi nhận diện.
+
+    Lưới chỉ được dò một lần. Nếu diện tích lưới nhỏ hơn AUTO_SHEET_GRID_RATIO
+    diện tích ảnh thì coi là ảnh cả tờ (trả kèm region, tự lật 180 độ); ngược
+    lại coi là ảnh vùng SBD đã cắt (region = None).
+    """
+    img = to_bgr(image)
+    grid = find_sbd_grid(img)
+    if grid is None:
+        raise SBDNotFoundError("Không tìm thấy lưới số báo danh trong ảnh")
+    x, y, w, h = cv2.boundingRect(grid.quad.astype(np.float32))
+    area_ratio = (w * h) / float(img.shape[0] * img.shape[1])
+    if area_ratio < AUTO_SHEET_GRID_RATIO:
+        return _recognize_sheet_grid(img, grid)
+    return _recognize_grid(img, grid)
+
+
+def result_warnings(result: SBDResult) -> list[str]:
+    """Liệt kê cảnh báo của kết quả: cột bỏ trống, cột bị tô nhiều ô."""
+    messages: list[str] = []
+    blank_cols: list[int] = []
+    for col in range(result.cols):
+        rows = [
+            row
+            for row in range(result.scores.shape[0])
+            if result.scores[row, col] >= MARK_THRESHOLD
+        ]
+        symbol = result.text[col] if col < len(result.text) else "?"
+        if not rows:
+            blank_cols.append(col)
+        elif len(rows) > 1:
+            listed = ", ".join(str(row) for row in rows)
+            if symbol == "*":
+                messages.append(
+                    f"Cột {col}: tô {len(rows)} ô (hàng {listed}) — "
+                    "không xác định được chữ số → '*'"
+                )
+            else:
+                messages.append(
+                    f"Cột {col}: tô {len(rows)} ô (hàng {listed}) — tạm chọn hàng "
+                    f"{symbol} vì đậm hơn hẳn, cần kiểm tra lại"
+                )
+    if len(blank_cols) == 1:
+        messages.insert(
+            0, f"Cột {blank_cols[0]}: bỏ trống (không có ô nào được tô) → '?'"
+        )
+    elif blank_cols:
+        listed = ", ".join(str(col) for col in blank_cols)
+        messages.insert(
+            0, f"Các cột {listed}: bỏ trống (không có ô nào được tô) → '?'"
+        )
+    return messages

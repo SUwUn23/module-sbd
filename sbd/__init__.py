@@ -25,8 +25,10 @@ from .recognize import (
     MARK_THRESHOLD,
     Mark,
     SBDResult,
+    recognize_auto,
     recognize_sbd,
     recognize_sheet,
+    result_warnings,
 )
 from .visualize import draw_result
 
@@ -42,7 +44,9 @@ __all__ = [
     "find_sbd_grid",
     "is_upside_down",
     "locate_sbd_region",
+    "recognize_auto",
     "recognize_sbd",
     "recognize_sheet",
     "region_from_grid",
+    "result_warnings",
 ]
