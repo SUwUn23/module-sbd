@@ -29,11 +29,14 @@ MARGIN = 4  # lề (px) thêm vào ảnh nắn phẳng để không cắt mất 
 MIN_KERNELS = (9, 19, 31)
 
 # Ngưỡng profile để một cột/hàng được coi là có đường kẻ (sau phép mở hình thái).
-# Đường kẻ thật cho profile ~0.95-1.0; các cột lân cận do nội suy chỉ ~0.6-0.8.
-LINE_THRESHOLD = 0.85
+# Đường kẻ thật cho profile ~0.95-1.0 khi ảnh rõ; ở ảnh nhỏ bị xoay/nén, "lõi"
+# đường kẻ có thể chỉ còn ~0.8-0.9, còn các cột lân cận do nội suy chỉ ~0.5-0.75.
+LINE_THRESHOLD = 0.80
 
-# Các đường kẻ dọc phải cách đều nhau: độ lệch tối đa cho phép so với trung vị.
-LINE_GAP_TOLERANCE = 0.3
+# Dung sai khớp cụm đường kẻ dọc vào lưới đều 6 cột, tính theo bước cột (width/6).
+# Đo trên ảnh mẫu: lưới rõ lệch ≤ 0.07 bước cột; ảnh nhỏ bị xoay/nén tới ~0.22;
+# lưới 7-9 cột lệch ≥ 0.25 bước cột nên bị loại.
+LATTICE_TOLERANCE = 0.24
 
 # Phát hiện ảnh tờ phiếu bị xoay 180 độ: dải khung ghi 6 chữ số nằm ngay trên
 # lưới SBD (mật độ mực ~0.19), còn dải ngay dưới lưới là giấy trắng (~0.00).
@@ -157,6 +160,35 @@ def _group_centers(profile: np.ndarray, threshold: float, max_gap: int = 2) -> l
     return [float(g.mean()) for g in groups]
 
 
+def _fit_column_lattice(clusters: list[float], width: int) -> list[float] | None:
+    """Khớp các cụm đường kẻ dọc vào lưới đều COLS cột.
+
+    Sau khi nắn phẳng, COLS + 1 đường kẻ dọc nằm tại MARGIN + k·width/COLS.
+    Mỗi vị trí mong đợi phải có một cụm cách nó không quá LATTICE_TOLERANCE lần
+    bước cột; các cụm thừa (nhiễu do ảnh nhỏ/xoay/nén) bị bỏ qua. Trả về
+    COLS + 1 vị trí đường kẻ, hoặc None nếu thiếu đường kẻ nào.
+    """
+    if not clusters:
+        return None
+    step = width / COLS
+    tolerance = LATTICE_TOLERANCE * step
+    matched: list[float] = []
+    for k in range(COLS + 1):
+        expected = MARGIN + k * step
+        nearest = min(clusters, key=lambda value: abs(value - expected))
+        if abs(nearest - expected) > tolerance:
+            return None
+        matched.append(float(nearest))
+    if any(b <= a for a, b in zip(matched, matched[1:])):
+        return None
+    # Không được có cụm đường kẻ nào lạc quá xa mọi đường kẻ đã khớp (nửa bước
+    # cột): nếu có nghĩa là lưới có nhiều hơn COLS cột (ví dụ lưới 7-8 cột).
+    for center in clusters:
+        if min(abs(center - line) for line in matched) > 0.5 * step:
+            return None
+    return matched
+
+
 def _grid_from_quad(component: np.ndarray, quad: np.ndarray) -> Grid | None:
     """Kiểm tra một thành phần mực in (đã xấp xỉ tứ giác) có phải lưới SBD không.
 
@@ -183,16 +215,9 @@ def _grid_from_quad(component: np.ndarray, quad: np.ndarray) -> Grid | None:
         cv2.MORPH_RECT, (1, max(5, int(round(mask_h * 0.3))))
     )
     v_open = cv2.morphologyEx(mask, cv2.MORPH_OPEN, v_kernel)
-    x_lines = _group_centers((v_open > 0).sum(axis=0) / float(mask_h), LINE_THRESHOLD)
-    cols = len(x_lines) - 1
-    if cols != COLS:
-        return None
-
-    # Các đường kẻ dọc của lưới phải cách đều nhau. Nếu ảnh quá nhỏ/nhòe làm
-    # đường kẻ bị tách thành nhiều cụm, khoảng cách sẽ chênh lệch lớn -> loại.
-    gaps = np.diff(x_lines)
-    median_gap = float(np.median(gaps))
-    if np.max(np.abs(gaps - median_gap)) > LINE_GAP_TOLERANCE * median_gap:
+    clusters = _group_centers((v_open > 0).sum(axis=0) / float(mask_h), LINE_THRESHOLD)
+    x_lines = _fit_column_lattice(clusters, width)
+    if x_lines is None:
         return None
 
     # 10 đường kẻ ngang (kể cả viền trên/dưới) phải cách đều và có mực gần như
@@ -211,7 +236,7 @@ def _grid_from_quad(component: np.ndarray, quad: np.ndarray) -> Grid | None:
     return Grid(
         quad=quad,
         rows=ROWS,
-        cols=cols,
+        cols=COLS,
         x_lines=x_lines,
         y_lines=y_lines,
         width=width,

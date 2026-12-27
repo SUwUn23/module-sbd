@@ -262,30 +262,34 @@ p_x(x) = (1/H) · Σ_y M(y, x)
 - Các ô tròn/chữ chỉ cho `p_x(x)` thấp, không liên tục theo `y`, nên bị phép mở
   (mục A.4) loại trước khi tính profile.
 
-**Gom cụm đỉnh** (`locate._group_centers`): lấy các chỉ số có `profile ≥ 0.85`
+**Gom cụm đỉnh** (`locate._group_centers`): lấy các chỉ số có `profile ≥ 0.80`
 (`LINE_THRESHOLD`); các chỉ số liên tiếp (cách nhau không quá 2 cột) thuộc cùng một
 đường kẻ (do nét kẻ dày 1–3 px hoặc bị nhòe khi nội suy); vị trí đường kẻ là trung
-bình cộng các chỉ số trong cụm. Ngưỡng 0.85 tách đúng "lõi" của đường kẻ (profile
-≈ 0.95–1.0) khỏi các cột lân cận chỉ đạt 0.6–0.8 do nội suy — nhờ vậy ảnh thu nhỏ
-hoặc bị nhòe không làm một đường kẻ bị tách thành nhiều cụm. Số cột lưới:
+bình cộng các chỉ số trong cụm. Ngưỡng 0.80 đủ thấp để giữ "lõi" đường kẻ ở ảnh nhỏ
+bị xoay/nén (profile có thể chỉ còn ~0.8–0.9) nhưng đủ cao để không bắt các cột lân
+cận do nội suy (profile ~0.5–0.75).
+
+**Khớp vào lưới đều 6 cột** (`locate._fit_column_lattice`): sau khi nắn phẳng, 7
+đường kẻ dọc của lưới SBD phải nằm tại các vị trí cách đều
 
 ```
-cols = số_đường_kẻ_dọc − 1        (yêu cầu đúng cols = 6)
+e_k = MARGIN + k · W / 6,   k = 0..6        (W = chiều rộng lưới sau nắn phẳng)
 ```
 
-Chỉ nhận lưới **đúng 6 cột** như mẫu phiếu SBD. Nếu ảnh bị mất một cột (cắt lệch,
-đường kẻ bị đứt) thì lưới 5 cột bị loại và module báo lỗi thay vì trả về chuỗi
-thiếu chữ số.
-
-**Kiểm tra khoảng cách đều** (`locate._grid_from_quad`): các khoảng cách giữa hai
-đường kẻ dọc liên tiếp phải xấp xỉ bằng nhau:
+Với mỗi `e_k`, lấy cụm gần nhất; yêu cầu:
 
 ```
-|gap_i − median(gap)| ≤ 0.3 · median(gap)     với mọi i
+|cluster(e_k) − e_k| ≤ 0.24 · (W/6)          với mọi k   (LATTICE_TOLERANCE)
+và mọi cụm còn lại phải cách một đường kẻ đã khớp ≤ 0.5 · (W/6)
 ```
 
-Nếu ảnh quá nhỏ/nhòe khiến đường kẻ bị tách thành nhiều cụm, các khoảng cách sẽ
-chênh lệch lớn và ứng viên bị loại (tránh trả về chuỗi sai).
+- Thiếu đường kẻ nào (ảnh mất cột) → loại ứng viên (báo lỗi, không trả chuỗi thiếu
+  chữ số).
+- Cụm nhiễu sát đường kẻ thật (ảnh nhỏ, xoay, nén JPEG) → bị bỏ qua, không làm hỏng
+  phép đếm như cách đếm thô trước đây.
+- Lưới có nhiều hơn 6 cột (7–9 cột) → có cụm lạc quá nửa bước cột hoặc lệch > 0.24
+  bước cột → bị loại.
+- Lưới "8. Mã đề thi" trên phiếu mẫu chỉ có 3 cột nên không bao giờ khớp lưới 6 cột.
 
 **Kiểm tra 10 hàng** (`locate._grid_from_quad`): sau khi nắn phẳng, nếu lưới có 10
 hàng thì 9 đường kẻ ngang bên trong phải nằm tại các vị trí cách đều
@@ -302,9 +306,6 @@ có 9 đường ngang cách đều kiểu này nên bị loại.
 **Chọn lưới SBD**: mọi ứng viên hợp lệ đều có đúng 6 cột; nếu có nhiều lưới như
 vậy (hiếm) thì lấy lưới ngoài cùng bên trái (`x` nhỏ nhất).
 
-Lưới "8. Mã đề thi" trên phiếu mẫu chỉ có 3 cột (cũng 10 hàng) nên bị loại ngay ở
-điều kiện `cols == 6`, không bao giờ bị nhầm với lưới SBD.
-
 ### A.9. Trích đặc trưng và phân loại ô được tô
 
 Với mỗi ô `(hàng r, cột c)`, lấy vùng lòng ô sau khi bỏ `INNER_MARGIN = 18%` mỗi
@@ -318,12 +319,19 @@ score(r, c) = số điểm ảnh "tô" trong lòng ô / tổng số điểm ản
 hồng). Đây là bài toán **phân loại nhị phân một đặc trưng** với ngưỡng cố định:
 
 ```
-ô được đánh dấu  ⇔  score ≥ 0.25        (MARK_THRESHOLD)
+ô được đánh dấu  ⇔  score ≥ 0.30        (MARK_THRESHOLD)
 ```
 
-Thực nghiệm trên ảnh mẫu: ô trống cho `score ≈ 0.00`; ô được tô cho `score ≈ 0.51–0.57`
-(ảnh chụp màn hình độ phân giải thấp) và `≈ 0.81–0.90` (vết tô trong ảnh phiếu tổng
-hợp), nên ngưỡng 0.25 nằm giữa hai cụm với biên an toàn rộng.
+Thực nghiệm trên ảnh mẫu: ô trống cho `score ≈ 0.00` (ảnh nhỏ bị nén tới ~0.06); ô
+được tô cho `score ≈ 0.51–0.57` (ảnh chụp màn hình độ phân giải thấp), `≈ 0.81–0.90`
+(vết tô trong ảnh phiếu tổng hợp) và `≈ 0.9–1.0` khi tô kín bằng bút mực đen. Ngưỡng
+0.30 nằm giữa hai cụm và loại được vệt lem rất nhỏ (~0.25) khi ảnh bị thu nhỏ mạnh.
+
+**Vết tô bằng bút mực đen**: mực đen có độ xám rất thấp (0–60, kể cả bút dạ tô kín
+ô hay gạch dấu X) nên luôn thoả `Gray < 0.83·background` và không bị bộ lọc mực hồng
+loại; `score` đạt gần 1.0. Khi tô kín cả ô, phần tô có thể chạm đường kẻ — nhờ phép
+đóng với nhân 9/19/31 px ở bước định vị lưới, nét kẻ trong mặt nạ mực in không bị
+đứt nên lưới vẫn được tìm thấy.
 
 **Độ đậm** (`depth`): với mỗi điểm ảnh trong lòng ô, đặt
 
@@ -332,9 +340,9 @@ d(x, y) = clip((0.83·background − Gray) / (0.83·background), 0, 1)   (0 nế
 depth(r, c) = trung bình d(x, y) trên lòng ô
 ```
 
-Vết tô chì đậm cho `depth` lớn (≈ 0.4–0.5), vết tẩy còn sót hoặc vết tô nhạt cho
-`depth` nhỏ hơn nhiều (≈ 0.15–0.25). `depth` chỉ dùng để phân định khi một cột có
-nhiều ô đạt ngưỡng.
+Vết tô chì đậm hoặc bút mực đen cho `depth` lớn (≈ 0.4–0.7), vết tẩy còn sót hoặc
+vết tô nhạt cho `depth` nhỏ hơn nhiều (≈ 0.15–0.25). `depth` chỉ dùng để phân định
+khi một cột có nhiều ô đạt ngưỡng.
 
 **Toạ độ vết tô**: trọng tâm các điểm ảnh "tô" trong lòng ô:
 
@@ -344,13 +352,13 @@ x_rect = (1/N) · Σ x_i ,   y_rect = (1/N) · Σ y_i
 
 rồi đổi về ảnh gốc bằng homography nghịch đảo (mục A.7).
 
-**Kiểm tra số ô đánh dấu bất thường**: nếu tổng số ô có `score ≥ 0.25` lớn hơn
+**Kiểm tra số ô đánh dấu bất thường**: nếu tổng số ô có `score ≥ 0.30` lớn hơn
 `2 × 6 = 12` thì ném `SBDUnreadableError`. Một phiếu hợp lệ chỉ có tối đa 6 ô chính
 (cùng vài vết tẩy); con số quá lớn là dấu hiệu ảnh bị mất màu mực in (ảnh xám làm ô
 tròn trống cũng bị tính là "tô") hoặc không phải phiếu SBD.
 
 **Suy ra chuỗi số báo danh**: với mỗi cột `c`, gọi `chosen` là các hàng có
-`score ≥ 0.25`:
+`score ≥ 0.30`:
 
 ```
 chosen rỗng            → '?'      (cột không được tô)
@@ -361,7 +369,7 @@ chosen có ≥ 2 hàng     → gọi a, b là hai hàng có depth lớn nhất
 ```
 
 Chuỗi kết quả ghép theo thứ tự cột từ trái sang phải. Danh sách `marks` vẫn liệt kê
-**tất cả** các ô có `score ≥ 0.25` (kể cả khi một cột bị tô nhiều ô), để nơi gọi tự
+**tất cả** các ô có `score ≥ 0.30` (kể cả khi một cột bị tô nhiều ô), để nơi gọi tự
 kiểm tra tính hợp lệ.
 
 ### A.10. Các kỹ thuật khác dùng trong kiểm thử
@@ -518,7 +526,7 @@ Mặt nạ "tô" = (xám < 0.83·background) & không phải mực hồng
 Mỗi ô: bỏ 18% viền ──► score = tỉ lệ điểm tô, depth = độ đậm trung bình
         │
         ├──► tổng số ô tô > 12  -> SBDUnreadableError
-        ├──► score ≥ 0.25: trọng tâm vùng tô ──► đổi về ảnh gốc ──► toạ độ (yêu cầu a)
+        ├──► score ≥ 0.30: trọng tâm vùng tô ──► đổi về ảnh gốc ──► toạ độ (yêu cầu a)
         │
         ▼
 Mỗi cột: 0 ô -> '?'; 1 ô -> chữ số; nhiều ô -> ô đậm hơn hẳn hoặc '*'
@@ -534,7 +542,7 @@ python -m venv .venv
 .venv\Scripts\activate            # Windows; Linux/macOS: source .venv/bin/activate
 pip install -r requirements-dev.txt   # gồm cả requirements.txt và pytest
 
-python -m pytest -q                                   # 68 test
+python -m pytest -q                                   # 73 test
 python -m sbd.cli samples/sample_sbd.png              # SBD: 000319
 python -m sbd.cli samples/full_sheet_marked.png --sheet   # SBD: 240715
 python -m sbd.gui                                     # mở giao diện đồ hoạ

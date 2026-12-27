@@ -105,9 +105,14 @@ tk = pytest.importorskip("tkinter")
 def app():
     from sbd.gui import SBDApp
 
-    try:
-        root = tk.Tk()
-    except tk.TclError:
+    root = None
+    for _ in range(2):  # đôi khi Tk lỗi tạm thời khi màn hình vừa đổi trạng thái
+        try:
+            root = tk.Tk()
+            break
+        except tk.TclError:
+            root = None
+    if root is None:
         pytest.skip("không có màn hình để chạy giao diện")
     root.withdraw()
     application = SBDApp(root)

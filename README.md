@@ -208,10 +208,12 @@ không cần cài thêm Pillow. Phần nhận diện và logic cảnh báo nằm
    được xử lý.
 3. Trong ảnh nắn phẳng, tìm **đường kẻ dọc** bằng phép **mở hình thái**
    (`MORPH_OPEN`) với nhân dọc dài 30% chiều cao: chỉ nét kẻ liền mạch sống sót,
-   các ô tròn và chữ số bị loại. Đếm cụm cột có mực (profile ≥ 0.85) → số cột
-   = số đường kẻ − 1; **yêu cầu đúng 6 cột** và các đường kẻ phải **cách đều nhau**
-   (lệch so với trung vị ≤ 30%). Nhờ vậy lưới "8. Mã đề thi" (3 cột) bị loại và
-   ảnh bị mất một cột không trả về chuỗi thiếu chữ số.
+   các ô tròn và chữ số bị loại. Các cụm cột có mực (profile ≥ 0.80) được **khớp
+   vào lưới đều 6 cột** (`_fit_column_lattice`): 7 vị trí mong đợi
+   `MARGIN + k·W/6` mỗi vị trí phải có một cụm cách không quá 0.24 bước cột, và
+   không cụm nào được lạc quá nửa bước cột khỏi mọi đường kẻ đã khớp. Nhờ vậy lưới
+   "8. Mã đề thi" (3 cột) hay lưới 7–9 cột bị loại, ảnh mất một cột không trả về
+   chuỗi thiếu chữ số, còn ảnh nhỏ bị xoay/nén có thêm cụm nhiễu vẫn khớp đúng 6 cột.
 4. Kiểm tra **10 hàng**: sau khi nắn phẳng, 9 đường kẻ ngang bên trong phải nằm
    đúng vị trí cách đều `MARGIN + k·H/10` và có mực gần như liên tục
    (mỗi đường ≥ 0.5, trung bình ≥ 0.7). Các khung chữ, khối đáp án không đạt
@@ -240,12 +242,15 @@ không cần cài thêm Pillow. Phần nhận diện và logic cảnh báo nằm
    - tối: `xám < 0.83 × background`, và
    - **không phải mực in hồng/đỏ**: không thoả `R − G > 35` và `R − B > 15`.
    Nhờ vậy nét kẻ, ô tròn và chữ số in sẵn màu hồng không bị tính là tô; ngưỡng
-   0.83 bắt được cả vết bút chì nhạt (xám ~210 trên giấy trắng).
+   0.83 bắt được cả vết bút chì nhạt (xám ~210 trên giấy trắng) lẫn bút mực đen
+   (xám 0–60, kể cả tô kín ô hay gạch dấu X).
 4. Với mỗi ô: bỏ 18% viền mỗi cạnh (tránh dính đường kẻ), tính
    `score` = tỉ lệ điểm ảnh là vết tô trong lòng ô, và `depth` = độ đậm trung bình
    của vùng tô (0..1, càng đậm càng gần 1).
-5. Ô có `score ≥ 0.25` là **ô được đánh dấu**. Toạ độ `(x, y)` là trọng tâm vùng
-   tô trong ô, đổi ngược về ảnh gốc bằng ma trận nghịch đảo.
+5. Ô có `score ≥ 0.30` là **ô được đánh dấu**. Toạ độ `(x, y)` là trọng tâm vùng
+   tô trong ô, đổi ngược về ảnh gốc bằng ma trận nghịch đảo. (Bút chì cho
+   `score ≈ 0.4–0.6`; bút mực đen tô kín cho `≈ 0.9–1.0`; ngưỡng 0.30 loại được
+   vệt lem nhỏ ~0.25 khi ảnh thu nhỏ mạnh.)
 6. Nếu tổng số ô đánh dấu > `2 × 6 = 12` → `SBDUnreadableError` (ảnh xám làm mất
    màu hồng khiến ô tròn trống bị tính là tô, hoặc không phải phiếu SBD).
 7. Mỗi cột:
@@ -261,12 +266,12 @@ không cần cài thêm Pillow. Phần nhận diện và logic cảnh báo nằm
 | `locate.ROWS` | 10 | Số hàng của lưới (chữ số 0..9) |
 | `locate.COLS` | 6 | Số cột bắt buộc của lưới SBD |
 | `locate.MIN_KERNELS` | (9, 19, 31) | Các cỡ nhân đóng thử lần lượt khi dò lưới |
-| `locate.LINE_THRESHOLD` | 0.85 | Ngưỡng profile để nhận một đường kẻ |
-| `locate.LINE_GAP_TOLERANCE` | 0.3 | Độ lệch tối đa giữa các khoảng cách đường kẻ dọc |
+| `locate.LINE_THRESHOLD` | 0.80 | Ngưỡng profile để nhận một đường kẻ |
+| `locate.LATTICE_TOLERANCE` | 0.24 | Dung sai khớp cụm đường kẻ dọc vào lưới đều 6 cột (theo bước cột) |
 | `locate.ORIENT_MIN_INK`, `ORIENT_MAX_BLANK` | 0.06, 0.04 | Ngưỡng mực dải khung ghi số để phát hiện ảnh lộn ngược |
 | `locate.STRIP_DARK_RATIO` | 0.82 | Ngưỡng tối khi đo mực ở dải khung ghi số |
 | `locate.MARGIN` | 4 px | Lề ảnh sau khi nắn phẳng |
-| `recognize.MARK_THRESHOLD` | 0.25 | Ngưỡng mật độ tô để coi là đã tô |
+| `recognize.MARK_THRESHOLD` | 0.30 | Ngưỡng mật độ tô để coi là đã tô |
 | `recognize.DARK_RATIO` | 0.83 | Ngưỡng tối so với nền giấy cục bộ |
 | `recognize.AMBIGUITY_RATIO` | 1.5 | Độ đậm tối thiểu (so với ô kế tiếp) để chọn khi một cột tô nhiều ô |
 | `recognize.MAX_MARKS_FACTOR` | 2 | Số ô đánh dấu tối đa = 2 × số cột |
@@ -280,7 +285,7 @@ không cần cài thêm Pillow. Phần nhận diện và logic cảnh báo nằm
 python -m pytest -q
 ```
 
-Kết quả: **68 passed**. Nội dung chính:
+Kết quả: **73 passed**. Nội dung chính:
 
 - `tests/test_recognize.py`
   - phiếu tổng hợp: đúng chuỗi, đúng toạ độ tâm vết tô (sai số ≤ 3 px), ô trống ≈ 0;
@@ -290,8 +295,8 @@ Kết quả: **68 passed**. Nội dung chính:
     ảnh xám; ảnh không có lưới → `SBDNotFoundError`; `to_dict()` ra JSON;
   - lưới 3/4/5/8/9 cột bị từ chối (chỉ nhận đúng 6 cột);
   - tô 2 ô cùng cột (độ đậm tương đương) → `'*'`; vết tẩy nhạt không thắng vết tô thật;
-    vết bút chì nhạt (xám 200–210) vẫn nhận; đầu vào `None`/rỗng/sai kênh → `ValueError`;
-    ảnh `(H, W, 1)` được chấp nhận;
+    vết bút chì nhạt (xám 200–210) vẫn nhận; vết bút mực đen (xám 0/5/30) nhận đúng;
+    đầu vào `None`/rỗng/sai kênh → `ValueError`; ảnh `(H, W, 1)` được chấp nhận;
   - bền với xoay ±6°/9°, nghiêng phối cảnh, mờ + nén JPEG, ánh sáng không đều.
 - `tests/test_locate.py`
   - ảnh tờ phiếu: lưới 6 cột (không nhầm lưới "Mã đề thi" 3 cột), 4 góc đúng;
@@ -301,6 +306,8 @@ Kết quả: **68 passed**. Nội dung chính:
   - bền với xoay, phối cảnh, mờ + JPEG, ánh sáng không đều;
   - ảnh tờ phiếu thu nhỏ còn 50% và 40% kèm xoay/JPEG vẫn nhận đúng `"240715"`;
   - tô kín ô (kín ô tròn và kín cả ô) trên ảnh tờ phiếu và ảnh đã cắt → vẫn đúng;
+  - **tô bằng bút mực đen** (xám ~5): ảnh cả tờ, ảnh đã cắt, và ảnh thu nhỏ 50% +
+    xoay 3° + JPEG 50 → đúng `"240715"`, đủ 6 ô, không có cảnh báo;
   - ảnh xoay 180° (kể cả kèm nghiêng/phối cảnh) → tự lật, đúng `"240715"`, toạ độ
     theo ảnh đầu vào;
   - ánh sáng chênh lệch mạnh quanh vùng SBD: phiếu trắng không báo thừa ô, phiếu tô đúng;
@@ -328,8 +335,12 @@ Kết quả: **68 passed**. Nội dung chính:
 - Phiếu in nét kẻ/ô tròn màu hồng hoặc đỏ như mẫu. Với phiếu in đen trắng hoặc ảnh
   xám, phần loại mực hồng không hoạt động: ô tròn trống bị tính là đã tô và module
   báo `SBDUnreadableError` (quá nhiều ô đánh dấu) thay vì trả số sai.
-- Tô bằng bút mực hồng/đỏ sẽ bị bộ lọc màu loại (coi là nét in).
+- Tô bằng bút mực hồng/đỏ sẽ bị bộ lọc màu loại (coi là nét in). Bút mực **đen**
+  (kể cả tô kín ô, gạch dấu X) được nhận bình thường, `score` gần 1.0.
 - Vết tô rất nhạt (xám > ~0.83 × nền, tức > ~210 trên giấy trắng) bị bỏ qua.
+- Ảnh tờ phiếu bị thu nhỏ rất mạnh (≤ 50%, lưới chỉ còn ~46 px rộng) kèm xoay và
+  nén JPEG có thể không tìm thấy lưới (`SBDNotFoundError`); ảnh thu nhỏ 60–75% trở
+  lên, ảnh gốc và ảnh chụp điện thoại thông thường đều nhận đúng.
 - Góc xoay: đã kiểm thử tới ±30°; ảnh tờ phiếu bị xoay 180° được tự động lật.
   Ảnh xoay 90°/270° hoặc nghiêng ≥ 45° chưa hỗ trợ (báo `SBDNotFoundError`).
   Ảnh vùng SBD đã cắt sẵn (không có dải khung ghi số) không tự phát hiện được 180°.

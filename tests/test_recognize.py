@@ -141,6 +141,16 @@ def test_light_pencil_marks_are_detected(gray_level):
     assert recognize_sbd(image).text == "240715"
 
 
+@pytest.mark.parametrize("gray_level", [0, 5, 30])
+def test_black_ink_marks_are_detected(gray_level):
+    image, _, _ = make_form("905172", mark_gray=gray_level, seed=11)
+
+    result = recognize_sbd(image)
+
+    assert result.text == "905172"
+    assert len(result.marks) == 6
+
+
 def test_invalid_input_raises_value_error():
     with pytest.raises(ValueError):
         recognize_sbd(None)

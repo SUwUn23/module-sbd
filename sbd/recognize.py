@@ -18,8 +18,8 @@ from .locate import (
 
 # Một ô được coi là "đã tô" khi tỉ lệ điểm ảnh tối (không phải màu hồng của
 # nét in) trong lòng ô >= ngưỡng này. Ô trống thực tế cho giá trị ~0.0,
-# ô được tô cho ~0.4-0.6.
-MARK_THRESHOLD = 0.25
+# ô được tô cho ~0.4-0.6 (bút chì) đến ~0.9-1.0 (bút mực đen tô kín).
+MARK_THRESHOLD = 0.30
 
 # Điểm ảnh được coi là "tối" khi độ xám < DARK_RATIO * độ xám nền giấy cục bộ.
 # 0.83 bắt được cả vết bút chì nhạt (xám ~210 trên giấy trắng 255).

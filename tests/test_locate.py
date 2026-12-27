@@ -13,6 +13,7 @@ from sbd import (
     locate_sbd_region,
     recognize_sbd,
     recognize_sheet,
+    result_warnings,
 )
 from conftest import darken, fill_sheet_cells, gradient, jpeg, perspective, rotate
 
@@ -152,6 +153,32 @@ def test_recognize_sheet_with_fully_filled_cells(full_sheet, ax, ay):
     assert sheet_result.text == "240715"
     assert len(sheet_result.marks) == 6
     assert crop_result.text == "240715"
+
+
+def test_recognize_sheet_with_black_ink_marks(full_sheet):
+    # Học sinh tô chủ yếu bằng bút mực đen (xám ~5).
+    image = fill_sheet_cells(full_sheet, "240715", ax=0.36, ay=0.33, gray=5)
+
+    sheet_result = recognize_sheet(image)
+    crop_result = recognize_sbd(crop_sbd_region(image))
+
+    assert sheet_result.text == "240715"
+    assert len(sheet_result.marks) == 6
+    assert result_warnings(sheet_result) == []
+    assert crop_result.text == "240715"
+
+
+def test_recognize_sheet_black_ink_small_rotated_jpeg(full_sheet):
+    image = fill_sheet_cells(full_sheet, "240715", ax=0.36, ay=0.33, gray=5)
+    small = jpeg(
+        rotate(cv2.resize(image, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA), 3), 50
+    )
+
+    result = recognize_sheet(small)
+
+    assert result.text == "240715"
+    assert len(result.marks) == 6
+    assert result_warnings(result) == []
 
 
 @pytest.mark.parametrize(
