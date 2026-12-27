@@ -8,7 +8,7 @@ import sys
 import cv2
 import numpy as np
 
-from .locate import SBDNotFoundError
+from .locate import SBDNotFoundError, SBDUnreadableError
 from .recognize import recognize_sbd, recognize_sheet
 from .visualize import draw_result
 
@@ -18,6 +18,8 @@ def _imread(path: str) -> np.ndarray | None:
     try:
         data = np.fromfile(path, dtype=np.uint8)
     except OSError:
+        return None
+    if data.size == 0:  # tệp rỗng
         return None
     return cv2.imdecode(data, cv2.IMREAD_COLOR)
 
@@ -55,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result = recognize_sheet(image) if args.sheet else recognize_sbd(image)
-    except SBDNotFoundError as exc:
+    except (SBDNotFoundError, SBDUnreadableError) as exc:
         print(f"Lỗi: {exc}", file=sys.stderr)
         return 1
 

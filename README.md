@@ -16,14 +16,19 @@ Tài liệu cơ sở lý thuyết (kiến thức xử lý ảnh, Python, OpenCV)
 | c) Tự động cắt vùng SBD từ ảnh chụp toàn bộ tờ giấy thi | `locate_sbd_region()`, `crop_sbd_region()`, `recognize_sheet()` |
 | Dùng OpenCV để nhận diện các vùng được khoanh/tô | Ngưỡng mực in + hình thái học + biến đổi phối cảnh của OpenCV |
 
-Quy ước: lưới SBD gồm **10 hàng** (hàng 0..9 = chữ số được chọn) và **6 cột**
+Quy ước: lưới SBD gồm **10 hàng** (hàng 0..9 = chữ số được chọn) và **đúng 6 cột**
 (mỗi cột là một chữ số của SBD, cột 0 ngoài cùng bên trái). Chuỗi SBD đọc theo cột.
+
+Ký tự đặc biệt trong `result.text`:
+
+- `'?'`: cột không có ô nào được tô;
+- `'*'`: cột bị tô nhiều ô với độ đậm tương đương (không xác định được chữ số).
 
 ## 2. Cấu trúc thư mục
 
 ```
 sbd/
-  locate.py      Định vị lưới SBD, tự cắt vùng SBD từ ảnh tờ phiếu
+  locate.py      Định vị lưới SBD, tự cắt vùng SBD, phát hiện ảnh lộn ngược
   recognize.py   Tính mật độ tô từng ô, xuất toạ độ + chuỗi SBD
   visualize.py   Vẽ khung lưới, tâm các ô được tô lên ảnh
   cli.py         Giao diện dòng lệnh (python -m sbd.cli)
@@ -32,7 +37,10 @@ docs/
   CO_SO_LY_THUYET.md  Cơ sở lý thuyết: xử lý ảnh, Python, OpenCV
 tests/           Bộ kiểm thử pytest
 pytest.ini       Cấu hình pytest
-requirements.txt Thư viện cần cài
+requirements.txt      Thư viện để chạy module
+requirements-dev.txt  Thư viện để chạy kiểm thử (pytest)
+LICENSE          Giấy phép MIT
+.github/workflows/tests.yml  CI: chạy pytest trên GitHub Actions
 ```
 
 ## 3. Cài đặt
@@ -41,7 +49,8 @@ requirements.txt Thư viện cần cài
 python -m venv .venv
 # Windows:  .venv\Scripts\activate
 # Linux/macOS:  source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt        # chỉ chạy module
+pip install -r requirements-dev.txt    # thêm pytest để chạy kiểm thử
 ```
 
 ## 4. Cách sử dụng
@@ -64,14 +73,18 @@ Kết quả trên `samples/sample_sbd.png` (toạ độ theo ảnh vùng SBD đ�
 
 | Cột | Hàng = chữ số | x | y | Mật độ tô |
 |---|---|---|---|---|
-| 0 | 0 | 32.6 | 33.8 | 0.52 |
-| 1 | 0 | 55.8 | 34.1 | 0.50 |
-| 2 | 0 | 79.3 | 33.9 | 0.49 |
-| 3 | 3 | 102.3 | 137.3 | 0.50 |
-| 4 | 1 | 125.9 | 68.6 | 0.51 |
-| 5 | 9 | 149.8 | 346.7 | 0.39 |
+| 0 | 0 | 32.5 | 33.9 | 0.57 |
+| 1 | 0 | 55.4 | 33.9 | 0.57 |
+| 2 | 0 | 79.0 | 33.9 | 0.55 |
+| 3 | 3 | 102.1 | 137.4 | 0.57 |
+| 4 | 1 | 125.7 | 68.6 | 0.56 |
+| 5 | 9 | 149.7 | 346.8 | 0.51 |
 
 → SBD = `000319`. (Ảnh này được cắt từ ảnh chụp màn hình đề bài tại lệch `(252, 168)`.)
+
+> Lưu ý Windows: `cv2.imread` không đọc được đường dẫn có dấu tiếng Việt. Khi gọi
+> API với đường dẫn loại này, hãy đọc ảnh bằng `np.fromfile` + `cv2.imdecode`
+> (CLI trong `sbd/cli.py` đã làm sẵn).
 
 ### 4.2. Ảnh chụp toàn bộ tờ giấy thi (yêu cầu c)
 
@@ -84,14 +97,15 @@ sheet = cv2.imread("samples/full_sheet_marked.png")
 region = locate_sbd_region(sheet)   # (x, y, w, h) -> (551, 93, 130, 258)
 crop = crop_sbd_region(sheet)       # ảnh vùng SBD đã cắt
 
-result = recognize_sheet(sheet)     # tự cắt rồi nhận diện
+result = recognize_sheet(sheet)     # tự xác định vùng SBD rồi nhận diện
 print(result.text)                  # "240715"
 print(result.region)                # (551, 93, 130, 258)
 print(result.marks[0])              # Mark(row=0, col=2, x=608.0, y=121.9, score=...)
 ```
 
-Toạ độ trong `result.marks` và `result.quad` của `recognize_sheet` tính theo ảnh
-tờ giấy đầu vào. Ảnh `samples/full_sheet.png` (chưa tô) cho kết quả `"??????"`,
+`recognize_sheet` chỉ dò lưới **một lần** trên ảnh gốc (không dò lại trên ảnh đã cắt),
+tự phát hiện ảnh bị xoay 180° để lật lại, và trả toạ độ `marks`/`quad` theo ảnh đầu
+vào (kể cả ảnh đã lật). Ảnh `samples/full_sheet.png` (chưa tô) cho `"??????"`,
 `marks = []`.
 
 ### 4.3. Giao diện dòng lệnh
@@ -110,6 +124,8 @@ python -m sbd.cli samples/full_sheet_marked.png --sheet --json
 python -m sbd.cli samples/full_sheet_marked.png --sheet --out demo.png
 ```
 
+Mã thoát: `0` thành công, `1` không tìm thấy lưới hoặc không đọc được SBD
+(`SBDNotFoundError` / `SBDUnreadableError`), `2` không đọc/ghi được ảnh (kể cả tệp rỗng).
 Ảnh demo: `samples/demo_sample.png`, `samples/demo_full_sheet.png`.
 
 ### 4.4. API
@@ -117,16 +133,21 @@ python -m sbd.cli samples/full_sheet_marked.png --sheet --out demo.png
 | Hàm / lớp | Ý nghĩa |
 |---|---|
 | `recognize_sbd(image) -> SBDResult` | Nhận diện trên ảnh vùng SBD đã cắt |
-| `recognize_sheet(image) -> SBDResult` | Tự cắt vùng SBD từ ảnh tờ phiếu rồi nhận diện |
-| `find_sbd_grid(image) -> Grid \| None` | Định vị lưới SBD (4 góc, số cột, các đường kẻ) |
+| `recognize_sheet(image) -> SBDResult` | Tự xác định vùng SBD từ ảnh tờ phiếu rồi nhận diện |
+| `find_sbd_grid(image) -> Grid \| None` | Định vị lưới SBD 6 cột (4 góc, các đường kẻ) |
 | `locate_sbd_region(image) -> (x, y, w, h)` | Hộp bao vùng SBD (có lề) |
 | `crop_sbd_region(image) -> ndarray` | Ảnh vùng SBD đã cắt |
+| `is_upside_down(image, grid) -> bool` | Đoán ảnh tờ phiếu bị xoay 180° |
 | `draw_result(image, result) -> ndarray` | Vẽ kết quả lên ảnh |
-| `SBDNotFoundError` | Lỗi khi ảnh không có lưới SBD |
+| `SBDNotFoundError` | Ảnh không có lưới SBD 6 cột |
+| `SBDUnreadableError` | Có lưới nhưng quá nhiều ô bị đánh dấu (ảnh mất màu mực in) |
 | `SBDResult.to_dict()` | Chuyển kết quả sang `dict` (in JSON) |
 
 `SBDResult` gồm: `text`, `marks`, `scores` (ma trận 10 × cols), `cols`, `quad`,
 `region` (chỉ có khi gọi `recognize_sheet`).
+
+Đầu vào không hợp lệ (`None`, ảnh rỗng, số kênh màu khác 1/3/4) → `ValueError`.
+Ảnh xám 2D, ảnh 3 kênh BGR, ảnh 4 kênh BGRA và ảnh `(H, W, 1)` đều được chấp nhận.
 
 ## 5. Thuật toán
 
@@ -135,13 +156,17 @@ python -m sbd.cli samples/full_sheet_marked.png --sheet --out demo.png
 - Chuyển ảnh sang độ xám. Ước lượng nền giấy bằng phép **đóng hình thái**
   (`MORPH_CLOSE`, nhân ellipse) — nền giấy thích nghi theo vùng sáng tối.
 - Điểm ảnh là mực in nếu tối hơn nền: `nền - xám > max(16, 0.07 × nền)`
-  (nền = percentile 90 của độ xám). Ngưỡng này bắt được cả nét kẻ hồng nhạt
-  lẫn vết tô chì đậm.
+  (nền = percentile 90 của độ xám).
+- Cỡ nhân đóng: `k = min(31, max(min_k, (min(H, W) // 40) | 1))`. Ảnh vùng SBD cắt
+  sẵn thường nhỏ nên nhân mặc định (9 px) có thể **nhỏ hơn vết tô kín ô**, làm vết
+  tô bị loại khỏi mặt nạ và đứt nét kẻ. Vì vậy `find_sbd_grid` thử lần lượt
+  `MIN_KERNELS = (9, 19, 31)` cho đến khi tìm thấy lưới.
 
 ### Bước 2 — Định vị lưới SBD (`locate.find_sbd_grid`)
 
 1. Tách các thành phần liên thông của mực in (`connectedComponentsWithStats`);
-   bỏ thành phần nhỏ (`w < 25` hoặc `h < 50`).
+   bỏ thành phần nhỏ (`w < 25` hoặc `h < 50`). Mỗi thành phần chỉ được dựng mặt nạ
+   trong hộp bao của nó (không cấp phát cả ảnh).
 2. Với mỗi thành phần: xấp xỉ contour ngoài thành **tứ giác** (`approxPolyDP`),
    rồi **nắn phẳng phối cảnh** (`getPerspectiveTransform` + `warpPerspective`)
    về hình chữ nhật (thêm lề 4 px). Nhờ vậy ảnh bị xoay/nghiêng phối cảnh vẫn
@@ -149,50 +174,68 @@ python -m sbd.cli samples/full_sheet_marked.png --sheet --out demo.png
 3. Trong ảnh nắn phẳng, tìm **đường kẻ dọc** bằng phép **mở hình thái**
    (`MORPH_OPEN`) với nhân dọc dài 30% chiều cao: chỉ nét kẻ liền mạch sống sót,
    các ô tròn và chữ số bị loại. Đếm cụm cột có mực (profile ≥ 0.85) → số cột
-   = số đường kẻ − 1; chấp nhận 4..9 cột và các đường kẻ phải **cách đều nhau**
-   (lệch so với trung vị ≤ 30%), tránh nhận nhầm khi ảnh quá nhỏ/nhòe làm một
-   đường kẻ bị tách thành nhiều cụm.
+   = số đường kẻ − 1; **yêu cầu đúng 6 cột** và các đường kẻ phải **cách đều nhau**
+   (lệch so với trung vị ≤ 30%). Nhờ vậy lưới "8. Mã đề thi" (3 cột) bị loại và
+   ảnh bị mất một cột không trả về chuỗi thiếu chữ số.
 4. Kiểm tra **10 hàng**: sau khi nắn phẳng, 9 đường kẻ ngang bên trong phải nằm
    đúng vị trí cách đều `MARGIN + k·H/10` và có mực gần như liên tục
    (mỗi đường ≥ 0.5, trung bình ≥ 0.7). Các khung chữ, khối đáp án không đạt
    điều kiện này.
-5. Chọn ứng viên: ưu tiên lưới **6 cột** (đúng mẫu SBD), nếu không có thì lấy
-   lưới ngoài cùng bên trái. Lưới "8. Mã đề thi" trên phiếu mẫu chỉ có 3 cột nên
-   bị loại ngay từ điều kiện số cột (4..9), không bao giờ bị nhầm với lưới SBD.
+5. Nếu nhiều lưới 6 cột cùng hợp lệ (hiếm) thì lấy lưới ngoài cùng bên trái.
 
-### Bước 3 — Tự cắt vùng SBD (`locate.locate_sbd_region`, `crop_sbd_region`)
+### Bước 3 — Tự cắt vùng SBD và phát hiện ảnh lộn ngược
 
-Lấy hộp bao của 4 góc lưới, mở rộng mỗi phía thêm 8% cạnh lớn nhất (tối thiểu
-4 px), cắt ảnh. `recognize_sheet` = định vị → cắt → gọi `recognize_sbd` trên
-vùng đã cắt → cộng lệch toạ độ để trả về toạ độ trên ảnh tờ phiếu gốc.
+- Hộp bao vùng SBD: `boundingRect(quad)` mở rộng mỗi phía thêm 8% cạnh lớn nhất
+  (tối thiểu 4 px) — `region_from_grid`, `locate_sbd_region`, `crop_sbd_region`.
+- `recognize_sheet` = định vị lưới một lần trên ảnh gốc → nhận diện trực tiếp theo
+  lưới đó → gắn `region`; **không dò lại lưới trên ảnh đã cắt** (ảnh cắt nhỏ làm
+  nhân hình thái co lại, dễ đứt lưới khi ô được tô kín).
+- Phát hiện ảnh xoay 180°: phiếu mẫu có dải khung ghi 6 chữ số ngay **trên** lưới
+  SBD và khoảng giấy trắng ngay **dưới** lưới. Nếu dải dưới có mực (≥ 0.06) còn dải
+  trên trắng (≤ 0.04) thì ảnh bị lộn ngược → lật 180°, nhận diện rồi đổi toạ độ về
+  ảnh gốc (`(x, y) → (W−1−x, H−1−y)`).
 
 ### Bước 4 — Phát hiện ô được tô (`recognize._recognize_grid`)
 
 1. Nắn phẳng ảnh màu theo lưới (cùng ma trận với bước 2).
-2. `paper` = percentile 90 độ xám trong lòng lưới.
-3. Điểm ảnh được coi là **vết tô** nếu đồng thời:
-   - tối: `xám < 0.75 × paper`, và
+2. **Nền giấy cục bộ**: phép đóng trên ảnh nắn phẳng với nhân ellipse
+   `k ≈ 1.6 × chiều cao ô` (lớn hơn vết tô kín ô) → `background` bám theo ánh sáng
+   không đều.
+3. Điểm ảnh là **vết tô** nếu đồng thời:
+   - tối: `xám < 0.83 × background`, và
    - **không phải mực in hồng/đỏ**: không thoả `R − G > 35` và `R − B > 15`.
-   Nhờ vậy nét kẻ, ô tròn và chữ số in sẵn màu hồng không bị tính là tô.
+   Nhờ vậy nét kẻ, ô tròn và chữ số in sẵn màu hồng không bị tính là tô; ngưỡng
+   0.83 bắt được cả vết bút chì nhạt (xám ~210 trên giấy trắng).
 4. Với mỗi ô: bỏ 18% viền mỗi cạnh (tránh dính đường kẻ), tính
-   `score` = tỉ lệ điểm ảnh là vết tô trong lòng ô.
-5. Ô có `score ≥ 0.25` là **ô được đánh dấu**. Toạ độ `(x, y)` là trọng tâm
-   vùng tô trong ô, được đổi ngược về ảnh gốc bằng ma trận nghịch đảo.
-   (Ô trống thực tế cho `score ≈ 0`, ô được tô cho `score ≈ 0.4–0.6`.)
-6. Mỗi cột: chọn hàng có `score` lớn nhất → chữ số; nếu `< 0.25` → `'?'`.
+   `score` = tỉ lệ điểm ảnh là vết tô trong lòng ô, và `depth` = độ đậm trung bình
+   của vùng tô (0..1, càng đậm càng gần 1).
+5. Ô có `score ≥ 0.25` là **ô được đánh dấu**. Toạ độ `(x, y)` là trọng tâm vùng
+   tô trong ô, đổi ngược về ảnh gốc bằng ma trận nghịch đảo.
+6. Nếu tổng số ô đánh dấu > `2 × 6 = 12` → `SBDUnreadableError` (ảnh xám làm mất
+   màu hồng khiến ô tròn trống bị tính là tô, hoặc không phải phiếu SBD).
+7. Mỗi cột:
+   - 0 ô đạt ngưỡng → `'?'`;
+   - đúng 1 ô → chữ số của ô đó;
+   - nhiều ô → chỉ chọn ô có `depth` gấp ≥ 1.5 lần ô kế tiếp (vết tô thật thắng
+     vết tẩy còn sót); nếu không thì `'*'`.
 
 ## 6. Tham số
 
 | Hằng số | Giá trị | Ý nghĩa |
 |---|---|---|
 | `locate.ROWS` | 10 | Số hàng của lưới (chữ số 0..9) |
-| `locate.PREFERRED_COLS` | 6 | Số cột ưu tiên (SBD 6 chữ số) |
-| `locate.MIN_COLS`, `MAX_COLS` | 4, 9 | Khoảng số cột chấp nhận |
+| `locate.COLS` | 6 | Số cột bắt buộc của lưới SBD |
+| `locate.MIN_KERNELS` | (9, 19, 31) | Các cỡ nhân đóng thử lần lượt khi dò lưới |
 | `locate.LINE_THRESHOLD` | 0.85 | Ngưỡng profile để nhận một đường kẻ |
 | `locate.LINE_GAP_TOLERANCE` | 0.3 | Độ lệch tối đa giữa các khoảng cách đường kẻ dọc |
+| `locate.ORIENT_MIN_INK`, `ORIENT_MAX_BLANK` | 0.06, 0.04 | Ngưỡng mực dải khung ghi số để phát hiện ảnh lộn ngược |
+| `locate.STRIP_DARK_RATIO` | 0.82 | Ngưỡng tối khi đo mực ở dải khung ghi số |
 | `locate.MARGIN` | 4 px | Lề ảnh sau khi nắn phẳng |
 | `recognize.MARK_THRESHOLD` | 0.25 | Ngưỡng mật độ tô để coi là đã tô |
-| `recognize.DARK_RATIO` | 0.75 | Ngưỡng tối so với nền giấy |
+| `recognize.DARK_RATIO` | 0.83 | Ngưỡng tối so với nền giấy cục bộ |
+| `recognize.AMBIGUITY_RATIO` | 1.5 | Độ đậm tối thiểu (so với ô kế tiếp) để chọn khi một cột tô nhiều ô |
+| `recognize.MAX_MARKS_FACTOR` | 2 | Số ô đánh dấu tối đa = 2 × số cột |
+| `recognize.BACKGROUND_FACTOR` | 1.6 | Cỡ nhân ước lượng nền cục bộ theo chiều cao ô |
 | `recognize.PINK_RG`, `PINK_RB` | 35, 15 | Nhận biết mực in hồng/đỏ |
 | `recognize.INNER_MARGIN` | 0.18 | Tỉ lệ viền ô bỏ qua khi tính mật độ |
 
@@ -202,7 +245,7 @@ vùng đã cắt → cộng lệch toạ độ để trả về toạ độ trê
 python -m pytest -q
 ```
 
-Kết quả: **33 passed**. Nội dung chính:
+Kết quả: **53 passed**. Nội dung chính:
 
 - `tests/test_recognize.py`
   - phiếu tổng hợp: đúng chuỗi, đúng toạ độ tâm vết tô (sai số ≤ 3 px), ô trống ≈ 0;
@@ -210,7 +253,10 @@ Kết quả: **33 passed**. Nội dung chính:
     với toạ độ lệch đúng `(252, 168)`;
   - cột bỏ trống → `'?'`; phiếu trắng → `"??????"`; phiếu độ phân giải thấp;
     ảnh xám; ảnh không có lưới → `SBDNotFoundError`; `to_dict()` ra JSON;
-  - lưới 4/5/8/9 cột vẫn nhận được (dự phòng khi phiếu khác mẫu); lưới 3 cột bị từ chối;
+  - lưới 3/4/5/8/9 cột bị từ chối (chỉ nhận đúng 6 cột);
+  - tô 2 ô cùng cột (độ đậm tương đương) → `'*'`; vết tẩy nhạt không thắng vết tô thật;
+    vết bút chì nhạt (xám 200–210) vẫn nhận; đầu vào `None`/rỗng/sai kênh → `ValueError`;
+    ảnh `(H, W, 1)` được chấp nhận;
   - bền với xoay ±6°/9°, nghiêng phối cảnh, mờ + nén JPEG, ánh sáng không đều.
 - `tests/test_locate.py`
   - ảnh tờ phiếu: lưới 6 cột (không nhầm lưới "Mã đề thi" 3 cột), 4 góc đúng;
@@ -218,7 +264,15 @@ Kết quả: **33 passed**. Nội dung chính:
   - `recognize_sheet` trả toạ độ theo ảnh tờ phiếu gốc, đúng tâm các ô;
   - phiếu trắng → `"??????"`; ảnh không có lưới → lỗi;
   - bền với xoay, phối cảnh, mờ + JPEG, ánh sáng không đều;
-  - ảnh tờ phiếu thu nhỏ còn 50% và 40% kèm xoay/JPEG vẫn nhận đúng `"240715"`.
+  - ảnh tờ phiếu thu nhỏ còn 50% và 40% kèm xoay/JPEG vẫn nhận đúng `"240715"`;
+  - tô kín ô (kín ô tròn và kín cả ô) trên ảnh tờ phiếu và ảnh đã cắt → vẫn đúng;
+  - ảnh xoay 180° (kể cả kèm nghiêng/phối cảnh) → tự lật, đúng `"240715"`, toạ độ
+    theo ảnh đầu vào;
+  - ánh sáng chênh lệch mạnh quanh vùng SBD: phiếu trắng không báo thừa ô, phiếu tô đúng;
+  - phiếu trắng dạng ảnh xám → `SBDUnreadableError`.
+- `tests/test_cli.py`
+  - in kết quả mẫu, chế độ `--sheet --json --out`, tệp rỗng/không tồn tại → mã thoát 2,
+    ảnh không có lưới hoặc phiếu xám → mã thoát 1.
 
 Ảnh mẫu trong `samples/`:
 - `sample_screenshot.png`: ảnh chụp màn hình đề bài (chứa lưới mẫu);
@@ -228,12 +282,17 @@ Kết quả: **33 passed**. Nội dung chính:
 
 ## 8. Giả định và hạn chế
 
-- Phiếu in nét kẻ/ô tròn màu hồng hoặc đỏ như mẫu. Với phiếu in đen trắng,
-  phần loại mực hồng không hoạt động nên ô tròn trống có thể bị tính là đã tô.
+- Phiếu in nét kẻ/ô tròn màu hồng hoặc đỏ như mẫu. Với phiếu in đen trắng hoặc ảnh
+  xám, phần loại mực hồng không hoạt động: ô tròn trống bị tính là đã tô và module
+  báo `SBDUnreadableError` (quá nhiều ô đánh dấu) thay vì trả số sai.
 - Tô bằng bút mực hồng/đỏ sẽ bị bộ lọc màu loại (coi là nét in).
+- Vết tô rất nhạt (xám > ~0.83 × nền, tức > ~210 trên giấy trắng) bị bỏ qua.
+- Góc xoay: đã kiểm thử tới ±30°; ảnh tờ phiếu bị xoay 180° được tự động lật.
+  Ảnh xoay 90°/270° hoặc nghiêng ≥ 45° chưa hỗ trợ (báo `SBDNotFoundError`).
+  Ảnh vùng SBD đã cắt sẵn (không có dải khung ghi số) không tự phát hiện được 180°.
 - Ảnh quá mờ, lưới bị che khuất hoặc bị cắt mất góc có thể không định vị được
-  (khi đó `recognize_*` ném `SBDNotFoundError`).
-- Một cột tô nhiều ô: chuỗi lấy ô có mật độ lớn nhất, còn `marks` vẫn liệt kê
-  tất cả các ô được đánh dấu để nơi gọi kiểm tra.
+  (`SBDNotFoundError`). Bóng đổ có cạnh sắc hoặc vùng loá mạnh có thể làm mất lưới.
+- Một cột tô nhiều ô: chọn ô đậm hơn hẳn nếu có, nếu không thì `'*'`; `marks` vẫn
+  liệt kê tất cả các ô được đánh dấu để nơi gọi kiểm tra.
 - Module chỉ đọc vùng số báo danh; không chấm phần trả lời trắc nghiệm và không
   đọc phần chữ viết tay.

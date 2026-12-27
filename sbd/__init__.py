@@ -7,13 +7,19 @@ Cách dùng nhanh:
     kq = recognize_sheet(anh_to_giay)   # ảnh chụp toàn bộ tờ giấy thi
     kq.text       # chuỗi số báo danh, ví dụ "000319"
     kq.marks      # danh sách các ô được tô kèm toạ độ (x, y)
+
+Ký tự đặc biệt trong kq.text: '?' = cột không có ô nào được tô,
+'*' = cột bị tô nhiều ô với độ đậm tương đương (không xác định được chữ số).
 """
 from .locate import (
     Grid,
     SBDNotFoundError,
+    SBDUnreadableError,
     crop_sbd_region,
     find_sbd_grid,
+    is_upside_down,
     locate_sbd_region,
+    region_from_grid,
 )
 from .recognize import (
     MARK_THRESHOLD,
@@ -30,10 +36,13 @@ __all__ = [
     "Mark",
     "SBDNotFoundError",
     "SBDResult",
+    "SBDUnreadableError",
     "crop_sbd_region",
     "draw_result",
     "find_sbd_grid",
+    "is_upside_down",
     "locate_sbd_region",
     "recognize_sbd",
     "recognize_sheet",
+    "region_from_grid",
 ]

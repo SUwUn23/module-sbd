@@ -41,6 +41,21 @@ def full_sheet_marked() -> np.ndarray:
     return _load("full_sheet_marked.png")
 
 
+@pytest.fixture(scope="session")
+def sample_sbd_path() -> Path:
+    return SAMPLES / "sample_sbd.png"
+
+
+@pytest.fixture(scope="session")
+def full_sheet_path() -> Path:
+    return SAMPLES / "full_sheet.png"
+
+
+@pytest.fixture(scope="session")
+def full_sheet_marked_path() -> Path:
+    return SAMPLES / "full_sheet_marked.png"
+
+
 def make_form(
     digits: str = "123456",
     cols: int = 6,
@@ -139,3 +154,73 @@ def darken(image: np.ndarray, strength: float = 0.25) -> np.ndarray:
     w = image.shape[1]
     ramp = np.linspace(1.0 - strength, 1.0, w, dtype=np.float32)[None, :, None]
     return np.clip(image.astype(np.float32) * ramp, 0, 255).astype(np.uint8)
+
+
+def gradient(image: np.ndarray, x0: int = 520, x1: int = 680, dark: float = 0.45) -> np.ndarray:
+    """Làm tối dần trên dải cột [x0, x1) — ánh sáng không đều cục bộ quanh vùng SBD."""
+    out = image.astype(np.float32)
+    ramp = np.linspace(dark, 1.0, x1 - x0, dtype=np.float32)
+    out[:, x0:x1, :] *= ramp[None, :, None]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def draw_mark(
+    image: np.ndarray,
+    geo: tuple[int, int, int, int],
+    row: int,
+    col: int,
+    gray: int = 75,
+    scale: float = 0.30,
+    cols: int = 6,
+) -> np.ndarray:
+    """Vẽ thêm một vết tô vào ô (row, col) của phiếu tổng hợp; trả về ảnh mới."""
+    x0, y0, gw, gh = geo
+    cw, ch = gw // cols, gh // 10
+    cx = x0 + col * cw + cw // 2
+    cy = y0 + row * ch + ch // 2
+    out = image.copy()
+    cv2.ellipse(
+        out,
+        (cx, cy),
+        (int(cw * scale), int(ch * scale * 0.9)),
+        0,
+        0,
+        360,
+        (gray, gray, gray + 4),
+        -1,
+        cv2.LINE_AA,
+    )
+    return out
+
+
+def fill_sheet_cells(
+    image: np.ndarray,
+    digits: str,
+    ax: float = 0.42,
+    ay: float = 0.40,
+    gray: int = 70,
+) -> np.ndarray:
+    """Tô kín ô (ellipse bán trục ax·cw, ay·ch) trên lưới SBD của ảnh tờ phiếu."""
+    from sbd import find_sbd_grid
+
+    grid = find_sbd_grid(image)
+    assert grid is not None
+    cw = np.linalg.norm(grid.quad[1] - grid.quad[0]) / grid.cols
+    ch = np.linalg.norm(grid.quad[3] - grid.quad[0]) / grid.rows
+    out = image.copy()
+    for col, ch_digit in enumerate(digits):
+        row = int(ch_digit)
+        rx = (grid.x_lines[col] + grid.x_lines[col + 1]) / 2
+        ry = (grid.y_lines[row] + grid.y_lines[row + 1]) / 2
+        px, py, pw = grid.to_source @ np.array([rx, ry, 1.0])
+        cv2.ellipse(
+            out,
+            (int(round(px / pw)), int(round(py / pw))),
+            (int(round(cw * ax)), int(round(ch * ay))),
+            0,
+            0,
+            360,
+            (gray, gray, gray + 4),
+            -1,
+        )
+    return out

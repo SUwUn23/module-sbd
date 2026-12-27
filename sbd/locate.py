@@ -9,9 +9,10 @@
 3. Trong ảnh đã nắn phẳng, đường kẻ dọc được nhận ra bằng phép mở hình thái
    (morphological opening) với nhân dài theo chiều dọc: chỉ đường kẻ liền mạch
    mới sống sót, các ô tròn/chữ số bị loại. Số đường kẻ dọc cho biết số cột.
-   Ứng viên hợp lệ phải có 10 hàng (10 đường kẻ ngang cách đều) và 4..9 cột.
-4. Ưu tiên lưới 6 cột (đúng mẫu phiếu); nếu không có thì lấy lưới ngoài cùng bên
-   trái.
+   Ứng viên hợp lệ phải có 10 hàng (các đường kẻ ngang cách đều) và đúng 6 cột.
+4. Nếu nhiều lưới 6 cột cùng hợp lệ thì lấy lưới ngoài cùng bên trái.
+5. Ảnh vùng SBD đã cắt thường nhỏ, nhân đóng mặc định có thể nhỏ hơn vết tô làm
+   đứt nét kẻ trong mặt nạ mực in; khi đó thử lại với nhân lớn hơn.
 """
 from __future__ import annotations
 
@@ -21,10 +22,11 @@ import cv2
 import numpy as np
 
 ROWS = 10  # 10 hàng tương ứng 10 chữ số 0..9
-MIN_COLS = 4
-MAX_COLS = 9
-PREFERRED_COLS = 6  # phiếu mẫu: số báo danh gồm 6 chữ số
+COLS = 6  # phiếu mẫu: số báo danh gồm đúng 6 chữ số
 MARGIN = 4  # lề (px) thêm vào ảnh nắn phẳng để không cắt mất đường viền ngoài
+
+# Các cỡ nhân tối thiểu của phép đóng, thử lần lượt từ nhỏ đến lớn.
+MIN_KERNELS = (9, 19, 31)
 
 # Ngưỡng profile để một cột/hàng được coi là có đường kẻ (sau phép mở hình thái).
 # Đường kẻ thật cho profile ~0.95-1.0; các cột lân cận do nội suy chỉ ~0.6-0.8.
@@ -33,9 +35,19 @@ LINE_THRESHOLD = 0.85
 # Các đường kẻ dọc phải cách đều nhau: độ lệch tối đa cho phép so với trung vị.
 LINE_GAP_TOLERANCE = 0.3
 
+# Phát hiện ảnh tờ phiếu bị xoay 180 độ: dải khung ghi 6 chữ số nằm ngay trên
+# lưới SBD (mật độ mực ~0.19), còn dải ngay dưới lưới là giấy trắng (~0.00).
+ORIENT_MIN_INK = 0.06  # mật độ mực tối thiểu của dải khung ghi số
+ORIENT_MAX_BLANK = 0.04  # mật độ mực tối đa cho phép của dải trống
+STRIP_DARK_RATIO = 0.82  # ngưỡng tối (so với nền giấy) khi đo mực ở dải
+
 
 class SBDNotFoundError(ValueError):
     """Không tìm thấy lưới số báo danh trong ảnh."""
+
+
+class SBDUnreadableError(ValueError):
+    """Tìm thấy lưới nhưng không đọc được số báo danh (quá nhiều ô bị đánh dấu)."""
 
 
 @dataclass
@@ -68,23 +80,51 @@ class Grid:
 
 
 def to_bgr(image: np.ndarray) -> np.ndarray:
-    """Chuẩn hoá ảnh đầu vào về ảnh BGR 3 kênh."""
-    if image.ndim == 2:
-        return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
-    if image.shape[2] == 4:
-        return cv2.cvtColor(image, cv2.COLOR_BGRA2BGR)
-    return image
+    """Chuẩn hoá ảnh đầu vào về ảnh BGR 3 kênh; báo ValueError nếu không hợp lệ."""
+    if image is None:
+        raise ValueError("Ảnh đầu vào là None")
+    img = np.asarray(image)
+    if img.size == 0:
+        raise ValueError("Ảnh đầu vào rỗng")
+    if img.ndim == 2:
+        return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    if img.ndim == 3:
+        channels = img.shape[2]
+        if channels == 1:
+            return cv2.cvtColor(img[:, :, 0], cv2.COLOR_GRAY2BGR)
+        if channels == 3:
+            return img
+        if channels == 4:
+            return cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+    raise ValueError(f"Ảnh phải có 1, 3 hoặc 4 kênh màu; nhận được shape={img.shape}")
 
 
-def ink_mask(gray: np.ndarray) -> np.ndarray:
-    """Mặt nạ nhị phân của mực in (nét kẻ, ô tròn, chữ, vết tô)."""
+def ink_mask(gray: np.ndarray, min_k: int = 9) -> np.ndarray:
+    """Mặt nạ nhị phân của mực in (nét kẻ, ô tròn, chữ, vết tô).
+
+    min_k là cỡ nhân tối thiểu của phép đóng dùng để ước lượng nền giấy; nhân
+    phải lớn hơn vết tô lớn nhất, nếu không vết tô sẽ bị loại khỏi mặt nạ.
+    """
     h, w = gray.shape
-    k = min(31, max(9, (min(h, w) // 40) | 1))
+    k = min(31, max(min_k, (min(h, w) // 40) | 1))
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
     background = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, kernel)
     paper = float(np.percentile(gray, 90))
     darker = background.astype(np.int16) - gray.astype(np.int16)
     return np.where(darker > max(16.0, 0.07 * paper), 255, 0).astype(np.uint8)
+
+
+def _dst_rect(width: int, height: int) -> np.ndarray:
+    """4 điểm đích của lưới trong ảnh nắn phẳng (kèm lề MARGIN)."""
+    return np.array(
+        [
+            [MARGIN, MARGIN],
+            [width + MARGIN, MARGIN],
+            [width + MARGIN, height + MARGIN],
+            [MARGIN, height + MARGIN],
+        ],
+        dtype=np.float32,
+    )
 
 
 def _order_quad(points: np.ndarray) -> np.ndarray:
@@ -118,7 +158,10 @@ def _group_centers(profile: np.ndarray, threshold: float, max_gap: int = 2) -> l
 
 
 def _grid_from_quad(component: np.ndarray, quad: np.ndarray) -> Grid | None:
-    """Kiểm tra một thành phần mực in (đã xấp xỉ tứ giác) có phải lưới SBD không."""
+    """Kiểm tra một thành phần mực in (đã xấp xỉ tứ giác) có phải lưới SBD không.
+
+    component và quad cùng hệ toạ độ (ảnh gốc hoặc ảnh cắt theo hộp bao).
+    """
     top = np.linalg.norm(quad[1] - quad[0])
     bottom = np.linalg.norm(quad[2] - quad[3])
     left = np.linalg.norm(quad[3] - quad[0])
@@ -128,16 +171,7 @@ def _grid_from_quad(component: np.ndarray, quad: np.ndarray) -> Grid | None:
     if width < 30 or height < 60:
         return None
 
-    dst = np.array(
-        [
-            [MARGIN, MARGIN],
-            [width + MARGIN, MARGIN],
-            [width + MARGIN, height + MARGIN],
-            [MARGIN, height + MARGIN],
-        ],
-        dtype=np.float32,
-    )
-    to_rect = cv2.getPerspectiveTransform(quad, dst)
+    to_rect = cv2.getPerspectiveTransform(quad, _dst_rect(width, height))
     size = (width + 2 * MARGIN, height + 2 * MARGIN)
     mask = cv2.warpPerspective(
         component, to_rect, size, flags=cv2.INTER_LINEAR, borderValue=0
@@ -151,7 +185,7 @@ def _grid_from_quad(component: np.ndarray, quad: np.ndarray) -> Grid | None:
     v_open = cv2.morphologyEx(mask, cv2.MORPH_OPEN, v_kernel)
     x_lines = _group_centers((v_open > 0).sum(axis=0) / float(mask_h), LINE_THRESHOLD)
     cols = len(x_lines) - 1
-    if not (MIN_COLS <= cols <= MAX_COLS):
+    if cols != COLS:
         return None
 
     # Các đường kẻ dọc của lưới phải cách đều nhau. Nếu ảnh quá nhỏ/nhòe làm
@@ -187,11 +221,11 @@ def _grid_from_quad(component: np.ndarray, quad: np.ndarray) -> Grid | None:
     )
 
 
-def find_sbd_grid(image: np.ndarray) -> Grid | None:
-    """Tìm lưới số báo danh trong ảnh; trả về None nếu không có."""
+def _find_grid(image: np.ndarray, min_k: int) -> Grid | None:
+    """Tìm lưới SBD với một cỡ nhân tối thiểu cho trước của phép đóng."""
     img = to_bgr(image)
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    mask = ink_mask(gray)
+    mask = ink_mask(gray, min_k)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
 
     candidates: list[tuple[int, Grid]] = []
@@ -199,7 +233,8 @@ def find_sbd_grid(image: np.ndarray) -> Grid | None:
         x, y, w, h, _ = stats[i]
         if w < 25 or h < 50:
             continue
-        component = np.where(labels == i, 255, 0).astype(np.uint8)
+        # Chỉ dựng mặt nạ trong hộp bao của thành phần (không cấp phát cả ảnh).
+        component = np.where(labels[y : y + h, x : x + w] == i, 255, 0).astype(np.uint8)
         contours, _ = cv2.findContours(
             component, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
         )
@@ -207,14 +242,47 @@ def find_sbd_grid(image: np.ndarray) -> Grid | None:
         if quad is None:
             continue
         grid = _grid_from_quad(component, quad)
-        if grid is not None:
-            candidates.append((int(x), grid))
+        if grid is None:
+            continue
+        # Đổi tứ giác và ma trận biến đổi từ toạ độ hộp bao về toạ độ ảnh gốc.
+        quad_full = quad + np.array([x, y], dtype=np.float32)
+        grid.quad = quad_full
+        grid.to_rect = cv2.getPerspectiveTransform(
+            quad_full, _dst_rect(grid.width, grid.height)
+        )
+        grid.to_source = np.linalg.inv(grid.to_rect)
+        candidates.append((int(x), grid))
 
     if not candidates:
         return None
-    # Ưu tiên lưới 6 cột (SBD); nếu nhiều lưới cùng loại thì lấy lưới bên trái.
-    candidates.sort(key=lambda item: (item[1].cols != PREFERRED_COLS, item[0]))
+    # Nhiều lưới 6 cột cùng hợp lệ (hiếm) thì lấy lưới ngoài cùng bên trái.
+    candidates.sort(key=lambda item: item[0])
     return candidates[0][1]
+
+
+def find_sbd_grid(image: np.ndarray) -> Grid | None:
+    """Tìm lưới số báo danh (6 cột, 10 hàng) trong ảnh; trả về None nếu không có.
+
+    Ảnh vùng SBD đã cắt thường nhỏ nên nhân đóng mặc định (9 px) có thể nhỏ hơn
+    vết tô, làm đứt nét kẻ trong mặt nạ mực in. Khi đó thử lại với nhân lớn hơn
+    trước khi kết luận ảnh không có lưới.
+    """
+    img = to_bgr(image)
+    for min_k in MIN_KERNELS:
+        grid = _find_grid(img, min_k)
+        if grid is not None:
+            return grid
+    return None
+
+
+def region_from_grid(grid: Grid, image_shape: tuple[int, ...]) -> tuple[int, int, int, int]:
+    """Hộp bao (x, y, w, h) của vùng SBD quanh lưới, nới thêm 8% cạnh lớn nhất."""
+    h, w = image_shape[:2]
+    x, y, bw, bh = cv2.boundingRect(grid.quad.astype(np.float32))
+    pad = max(4, int(round(0.08 * max(bw, bh))))
+    x0, y0 = max(0, x - pad), max(0, y - pad)
+    x1, y1 = min(w, x + bw + pad), min(h, y + bh + pad)
+    return (x0, y0, x1 - x0, y1 - y0)
 
 
 def locate_sbd_region(image: np.ndarray) -> tuple[int, int, int, int]:
@@ -223,15 +291,51 @@ def locate_sbd_region(image: np.ndarray) -> tuple[int, int, int, int]:
     grid = find_sbd_grid(img)
     if grid is None:
         raise SBDNotFoundError("Không tìm thấy lưới số báo danh trong ảnh")
-    h, w = img.shape[:2]
-    x, y, bw, bh = cv2.boundingRect(grid.quad.astype(np.float32))
-    pad = max(4, int(round(0.08 * max(bw, bh))))
-    x0, y0 = max(0, x - pad), max(0, y - pad)
-    x1, y1 = min(w, x + bw + pad), min(h, y + bh + pad)
-    return (x0, y0, x1 - x0, y1 - y0)
+    return region_from_grid(grid, img.shape)
 
 
 def crop_sbd_region(image: np.ndarray) -> np.ndarray:
     """Tự động cắt vùng số báo danh từ ảnh chụp toàn bộ tờ giấy thi."""
     x, y, w, h = locate_sbd_region(image)
     return image[y : y + h, x : x + w].copy()
+
+
+def _box_strip_ink(gray: np.ndarray, grid: Grid, above: bool) -> float:
+    """Mật độ mực ở dải ngay trên/dưới lưới (nơi phiếu mẫu có khung ghi 6 số)."""
+    cell_h = grid.height / grid.rows
+    width, height = grid.rect_size
+    oy = int(round(1.6 * cell_h))
+    shift = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, float(oy)], [0.0, 0.0, 1.0]])
+    extended = cv2.warpPerspective(
+        gray,
+        shift @ grid.to_rect,
+        (width, height + 2 * oy),
+        flags=cv2.INTER_LINEAR,
+        borderValue=255,
+    )
+    top = MARGIN + oy
+    bottom = top + grid.height
+    x0, x1 = int(round(grid.x_lines[0])), int(round(grid.x_lines[-1]))
+    if above:
+        y0, y1 = top - 1.45 * cell_h, top - 0.45 * cell_h
+    else:
+        y0, y1 = bottom + 0.45 * cell_h, bottom + 1.45 * cell_h
+    strip = extended[max(0, int(round(y0))) : int(round(y1)), x0:x1]
+    if strip.size == 0:
+        return 0.0
+    paper = float(np.percentile(extended[top:bottom, x0:x1], 90))
+    return float((strip < paper * STRIP_DARK_RATIO).mean())
+
+
+def is_upside_down(image: np.ndarray, grid: Grid) -> bool:
+    """Đoán ảnh tờ phiếu có bị xoay 180 độ hay không.
+
+    Phiếu mẫu có dải khung ghi 6 chữ số nằm ngay trên lưới SBD và khoảng giấy
+    trắng ngay dưới lưới. Nếu dải dưới có mực còn dải trên trắng thì ảnh đang
+    bị lộn ngược.
+    """
+    img = to_bgr(image)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    above = _box_strip_ink(gray, grid, above=True)
+    below = _box_strip_ink(gray, grid, above=False)
+    return below >= ORIENT_MIN_INK and above <= ORIENT_MAX_BLANK

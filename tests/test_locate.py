@@ -7,13 +7,14 @@ import pytest
 
 from sbd import (
     SBDNotFoundError,
+    SBDUnreadableError,
     crop_sbd_region,
     find_sbd_grid,
     locate_sbd_region,
     recognize_sbd,
     recognize_sheet,
 )
-from conftest import darken, jpeg, perspective, rotate
+from conftest import darken, fill_sheet_cells, gradient, jpeg, perspective, rotate
 
 
 def test_find_grid_on_full_sheet(full_sheet):
@@ -134,3 +135,83 @@ def test_recognize_sheet_on_small_image(full_sheet_marked, transform):
 
     assert result.text == "240715"
     assert len(result.marks) == 6
+
+
+@pytest.mark.parametrize(
+    ("ax", "ay"),
+    [(0.42, 0.40), (0.48, 0.47)],
+    ids=["filled-bubble", "filled-cell"],
+)
+def test_recognize_sheet_with_fully_filled_cells(full_sheet, ax, ay):
+    # Tô kín ô làm nét kẻ bị đứt trong mặt nạ mực in nếu nhân đóng quá nhỏ.
+    image = fill_sheet_cells(full_sheet, "240715", ax=ax, ay=ay)
+
+    sheet_result = recognize_sheet(image)
+    crop_result = recognize_sbd(crop_sbd_region(image))
+
+    assert sheet_result.text == "240715"
+    assert len(sheet_result.marks) == 6
+    assert crop_result.text == "240715"
+
+
+@pytest.mark.parametrize(
+    "transform",
+    [
+        lambda im: cv2.rotate(im, cv2.ROTATE_180),
+        lambda im: rotate(cv2.rotate(im, cv2.ROTATE_180), 5),
+        lambda im: perspective(cv2.rotate(im, cv2.ROTATE_180), 0.03, seed=13),
+    ],
+    ids=["upside-down", "upside-down+tilt", "upside-down+perspective"],
+)
+def test_recognize_sheet_handles_upside_down_photo(full_sheet_marked, transform):
+    image = transform(full_sheet_marked)
+    h, w = image.shape[:2]
+
+    result = recognize_sheet(image)
+
+    assert result.text == "240715"
+    assert len(result.marks) == 6
+    for m in result.marks:
+        assert 0 <= m.x <= w and 0 <= m.y <= h
+    rx, ry, rw, rh = result.region
+    assert 0 <= rx and rx + rw <= w and 0 <= ry and ry + rh <= h
+
+
+def test_recognize_sheet_upside_down_coordinates_in_input_image(full_sheet_marked):
+    image = cv2.rotate(full_sheet_marked, cv2.ROTATE_180)
+    h, w = image.shape[:2]
+
+    result = recognize_sheet(image)
+
+    # Toạ độ trả về nằm trên ảnh đầu vào (đã lật), đối xứng với tâm ô trên ảnh gốc.
+    upright = {
+        (0, 2): (608.0, 121.9),
+        (7, 3): (623.1, 276.2),
+    }
+    for (row, col), (ux, uy) in upright.items():
+        mark = next(m for m in result.marks if m.row == row and m.col == col)
+        assert abs(mark.x - ((w - 1) - ux)) <= 4.0
+        assert abs(mark.y - ((h - 1) - uy)) <= 4.0
+
+
+def test_recognize_sheet_with_strong_local_gradient(full_sheet, full_sheet_marked):
+    blank = gradient(full_sheet, dark=0.45)
+    marked = gradient(full_sheet_marked, dark=0.45)
+
+    blank_result = recognize_sheet(blank)
+    marked_result = recognize_sheet(marked)
+
+    assert blank_result.text == "??????"
+    assert blank_result.marks == []
+    assert marked_result.text == "240715"
+    assert len(marked_result.marks) == 6
+
+
+def test_recognize_sheet_grayscale_blank_raises_unreadable(full_sheet):
+    # Ảnh xám làm mất thông tin màu hồng: ô tròn trống bị tính là "đã tô".
+    gray_sheet = cv2.cvtColor(full_sheet, cv2.COLOR_BGR2GRAY)
+
+    with pytest.raises(SBDUnreadableError):
+        recognize_sheet(gray_sheet)
+    with pytest.raises(SBDUnreadableError):
+        recognize_sbd(crop_sbd_region(gray_sheet))

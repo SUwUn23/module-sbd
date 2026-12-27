@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from sbd import Mark, SBDNotFoundError, recognize_sbd
-from conftest import darken, jpeg, make_form, pad, perspective, rotate
+from conftest import darken, draw_mark, jpeg, make_form, pad, perspective, rotate
 
 
 def test_synthetic_form_returns_digits_and_coordinates():
@@ -101,22 +101,59 @@ def test_blank_form_returns_only_question_marks():
     assert result.scores.max() < 0.1
 
 
-@pytest.mark.parametrize("cols", [4, 5, 8, 9])
-def test_other_column_counts_use_fallback(cols):
+@pytest.mark.parametrize("cols", [3, 4, 5, 8, 9])
+def test_non_six_column_grid_is_rejected(cols):
+    # Phiếu SBD có đúng 6 cột; lưới khác số cột (kể cả lưới "Mã đề thi" 3 cột)
+    # không được nhận để tránh trả về chuỗi thiếu chữ số.
     digits = "".join(str((i * 3 + 1) % 10) for i in range(cols))
     image, _, _ = make_form(digits, cols=cols, seed=6)
 
-    result = recognize_sbd(image)
-
-    assert result.text == digits
-    assert result.cols == cols
-
-
-def test_three_column_grid_is_not_sbd():
-    image, _, _ = make_form("123", cols=3, seed=7)
-
     with pytest.raises(SBDNotFoundError):
         recognize_sbd(image)
+
+
+def test_two_marks_in_one_column_is_ambiguous():
+    image, _, geo = make_form("123456", seed=8)
+    # Tô thêm ô hàng 8 cùng cột 2 với độ đậm tương đương ô hàng 3.
+    image = draw_mark(image, geo, row=8, col=2, gray=78)
+
+    result = recognize_sbd(image)
+
+    assert result.text == "12*456"
+    assert {(m.row, m.col) for m in result.marks if m.col == 2} == {(3, 2), (8, 2)}
+
+
+def test_eraser_residue_does_not_win_over_real_mark():
+    image, _, geo = make_form("?23456", seed=9)
+    image = draw_mark(image, geo, row=3, col=0, gray=70)  # vết tô thật
+    image = draw_mark(image, geo, row=0, col=0, gray=150)  # vết tẩy còn sót
+
+    result = recognize_sbd(image)
+
+    assert result.text == "323456"
+    assert {(m.row, m.col) for m in result.marks if m.col == 0} == {(0, 0), (3, 0)}
+
+
+@pytest.mark.parametrize("gray_level", [200, 210])
+def test_light_pencil_marks_are_detected(gray_level):
+    image, _, _ = make_form("240715", mark_gray=gray_level, seed=10)
+
+    assert recognize_sbd(image).text == "240715"
+
+
+def test_invalid_input_raises_value_error():
+    with pytest.raises(ValueError):
+        recognize_sbd(None)
+    with pytest.raises(ValueError):
+        recognize_sbd(np.zeros((0, 0, 3), dtype=np.uint8))
+    with pytest.raises(ValueError):
+        recognize_sbd(np.zeros((40, 40, 2), dtype=np.uint8))
+
+
+def test_single_channel_3d_input_is_accepted(sample_sbd):
+    gray = cv2.cvtColor(sample_sbd, cv2.COLOR_BGR2GRAY)[:, :, None]
+
+    assert recognize_sbd(gray).text == "000319"
 
 
 def test_low_resolution_form():

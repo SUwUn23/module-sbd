@@ -107,13 +107,16 @@ background − Gray > max(16, 0.07 · paper)
 tách được nét in, vì ngưỡng so với nền cục bộ chứ không so với một hằng số.
 
 Ngoài ra, trong bước chấm ô (`recognize._recognize_grid`), ngưỡng "tối" được đặt
-tương đối theo nền giấy của lưới:
+tương đối theo nền giấy **cục bộ** của lưới:
 
 ```
-paper = percentile 90 của độ xám trong lòng lưới
-điểm tối  ⇔  Gray < 0.75 · paper        (hằng số DARK_RATIO)
+background = đóng hình thái ảnh xám nắn phẳng, nhân ellipse ≈ 1.6 × chiều cao ô
+điểm tối  ⇔  Gray < 0.83 · background      (hằng số DARK_RATIO)
 điểm tô   ⇔  điểm tối  và  không phải mực hồng
 ```
+
+Nhân đóng lớn hơn cả vết tô kín ô nên `background` là mức sáng của riêng giấy, bám
+theo ánh sáng không đều (vùng tối một phía không làm ô trống bị tính là tô).
 
 ### A.4. Hình thái học (morphology)
 
@@ -133,9 +136,12 @@ OpenCV: `cv2.getStructuringElement(shape, (w, h))` tạo phần tử cấu trúc
 Module dùng hình thái học ở hai chỗ:
 
 1. **Ước lượng nền giấy** — `MORPH_CLOSE` với nhân ellipse kích thước
-   `k = min(31, max(9, (min(H, W) // 40) | 1))` (số lẻ). Phép đóng "lấp" các nét
+   `k = min(31, max(min_k, (min(H, W) // 40) | 1))` (số lẻ). Phép đóng "lấp" các nét
    kẻ, ô tròn, chữ số (đều nhỏ hơn `k`) thành màu giấy, nên `background` trở thành
-   bản đồ độ sáng của riêng nền giấy.
+   bản đồ độ sáng của riêng nền giấy. Ảnh vùng SBD đã cắt thường nhỏ nên `min_k`
+   mặc định chỉ 9 px — nhỏ hơn vết tô kín ô (≈ 13–21 px), làm vết tô bị loại khỏi
+   mặt nạ và đứt nét kẻ. Vì vậy `find_sbd_grid` thử lần lượt
+   `MIN_KERNELS = (9, 19, 31)` cho đến khi tìm thấy lưới.
 2. **Tìm đường kẻ dọc** — `MORPH_OPEN` với nhân chữ nhật `(1, 0.3·H)` (dài theo
    phương dọc, rộng 1 px). Chỉ những nét liền mạch dài ít nhất 30% chiều cao lưới
    mới tồn tại sau phép mở; các ô tròn (đường kính ≈ 13 px) và chữ số bị xoá sạch.
@@ -159,8 +165,9 @@ Trong module (`locate.find_sbd_grid`):
 - Mỗi thành phần liên thông của mặt nạ mực in là một **ứng viên**: lưới SBD, lưới
   "Mã đề thi", khung thông tin thí sinh, dòng chữ, ...
 - Bỏ ngay thành phần nhỏ (`width < 25` hoặc `height < 50`) để giảm khối lượng tính.
-- Với từng ứng viên, dựng lại mặt nạ riêng bằng `np.where(labels == i, 255, 0)` rồi
-  mới phân tích tiếp.
+- Với từng ứng viên, chỉ dựng lại mặt nạ trong **hộp bao** của thành phần
+  (`np.where(labels[y:y+h, x:x+w] == i, 255, 0)`) thay vì cấp phát cả ảnh, rồi mới
+  phân tích tiếp.
 
 ### A.6. Contour và xấp xỉ đa giác
 
@@ -263,8 +270,12 @@ bình cộng các chỉ số trong cụm. Ngưỡng 0.85 tách đúng "lõi" c�
 hoặc bị nhòe không làm một đường kẻ bị tách thành nhiều cụm. Số cột lưới:
 
 ```
-cols = số_đường_kẻ_dọc − 1        (chấp nhận 4 ≤ cols ≤ 9)
+cols = số_đường_kẻ_dọc − 1        (yêu cầu đúng cols = 6)
 ```
+
+Chỉ nhận lưới **đúng 6 cột** như mẫu phiếu SBD. Nếu ảnh bị mất một cột (cắt lệch,
+đường kẻ bị đứt) thì lưới 5 cột bị loại và module báo lỗi thay vì trả về chuỗi
+thiếu chữ số.
 
 **Kiểm tra khoảng cách đều** (`locate._grid_from_quad`): các khoảng cách giữa hai
 đường kẻ dọc liên tiếp phải xấp xỉ bằng nhau:
@@ -288,14 +299,11 @@ theo hàng lớn nhất trong cửa sổ `[y_k − tol, y_k + tol]`; yêu cầu 
 và **trung bình ≥ 0.7**. Các khung chữ nhật lớn (khối đáp án, khung thông tin) không
 có 9 đường ngang cách đều kiểu này nên bị loại.
 
-**Chọn lưới SBD** trong số các ứng viên hợp lệ:
-
-1. Ưu tiên lưới có `cols == 6` (đúng mẫu "7. Số báo danh");
-2. nếu nhiều lưới cùng loại, lấy lưới ngoài cùng bên trái (`x` nhỏ nhất).
+**Chọn lưới SBD**: mọi ứng viên hợp lệ đều có đúng 6 cột; nếu có nhiều lưới như
+vậy (hiếm) thì lấy lưới ngoài cùng bên trái (`x` nhỏ nhất).
 
 Lưới "8. Mã đề thi" trên phiếu mẫu chỉ có 3 cột (cũng 10 hàng) nên bị loại ngay ở
-điều kiện `4 ≤ cols ≤ 9`; ngoài ra tiêu chí ưu tiên 6 cột cũng bảo đảm không chọn
-nhầm lưới SBD.
+điều kiện `cols == 6`, không bao giờ bị nhầm với lưới SBD.
 
 ### A.9. Trích đặc trưng và phân loại ô được tô
 
@@ -306,16 +314,27 @@ cạnh (tránh dính đường kẻ và viền ô), rồi tính **mật độ t�
 score(r, c) = số điểm ảnh "tô" trong lòng ô / tổng số điểm ảnh lòng ô
 ```
 
-Điểm ảnh "tô" được xác định ở mục A.3 (tối hơn `0.75·paper` và không phải mực hồng).
-Đây là bài toán **phân loại nhị phân một đặc trưng** với ngưỡng cố định:
+Điểm ảnh "tô" được xác định ở mục A.3 (tối hơn `0.83·background` và không phải mực
+hồng). Đây là bài toán **phân loại nhị phân một đặc trưng** với ngưỡng cố định:
 
 ```
 ô được đánh dấu  ⇔  score ≥ 0.25        (MARK_THRESHOLD)
 ```
 
-Thực nghiệm trên ảnh mẫu: ô trống cho `score ≈ 0.00`; ô được tô cho `score ≈ 0.39–0.52`
-(ảnh chụp màn hình độ phân giải thấp) và `≈ 0.81–0.89` (vết tô trong ảnh phiếu tổng
+Thực nghiệm trên ảnh mẫu: ô trống cho `score ≈ 0.00`; ô được tô cho `score ≈ 0.51–0.57`
+(ảnh chụp màn hình độ phân giải thấp) và `≈ 0.81–0.90` (vết tô trong ảnh phiếu tổng
 hợp), nên ngưỡng 0.25 nằm giữa hai cụm với biên an toàn rộng.
+
+**Độ đậm** (`depth`): với mỗi điểm ảnh trong lòng ô, đặt
+
+```
+d(x, y) = clip((0.83·background − Gray) / (0.83·background), 0, 1)   (0 nếu là mực hồng)
+depth(r, c) = trung bình d(x, y) trên lòng ô
+```
+
+Vết tô chì đậm cho `depth` lớn (≈ 0.4–0.5), vết tẩy còn sót hoặc vết tô nhạt cho
+`depth` nhỏ hơn nhiều (≈ 0.15–0.25). `depth` chỉ dùng để phân định khi một cột có
+nhiều ô đạt ngưỡng.
 
 **Toạ độ vết tô**: trọng tâm các điểm ảnh "tô" trong lòng ô:
 
@@ -325,12 +344,20 @@ x_rect = (1/N) · Σ x_i ,   y_rect = (1/N) · Σ y_i
 
 rồi đổi về ảnh gốc bằng homography nghịch đảo (mục A.7).
 
-**Suy ra chuỗi số báo danh**: với mỗi cột `c`, chọn hàng có `score` lớn nhất
-(`np.argmax`):
+**Kiểm tra số ô đánh dấu bất thường**: nếu tổng số ô có `score ≥ 0.25` lớn hơn
+`2 × 6 = 12` thì ném `SBDUnreadableError`. Một phiếu hợp lệ chỉ có tối đa 6 ô chính
+(cùng vài vết tẩy); con số quá lớn là dấu hiệu ảnh bị mất màu mực in (ảnh xám làm ô
+tròn trống cũng bị tính là "tô") hoặc không phải phiếu SBD.
+
+**Suy ra chuỗi số báo danh**: với mỗi cột `c`, gọi `chosen` là các hàng có
+`score ≥ 0.25`:
 
 ```
-chữ số cột c = argmax_r score(r, c)   nếu  score ≥ 0.25
-             = '?'                    nếu  mọi score < 0.25
+chosen rỗng            → '?'      (cột không được tô)
+chosen có đúng 1 hàng  → chữ số của hàng đó
+chosen có ≥ 2 hàng     → gọi a, b là hai hàng có depth lớn nhất
+                         nếu depth(a) ≥ 1.5 · depth(b)  → chữ số a  (vết thật thắng vết tẩy)
+                         ngược lại                      → '*'        (mơ hồ)
 ```
 
 Chuỗi kết quả ghép theo thứ tự cột từ trái sang phải. Danh sách `marks` vẫn liệt kê
@@ -343,10 +370,40 @@ kiểm tra tính hợp lệ.
 |---|---|---|
 | Lọc Gaussian | `cv2.GaussianBlur` | mô phỏng ảnh chụp bị mờ |
 | Nén JPEG | `cv2.imencode(".jpg", ...)` + `cv2.imdecode` | mô phỏng ảnh bị nén, mất mát |
-| Xoay ảnh | `cv2.getRotationMatrix2D`, `cv2.warpAffine` | mô phỏng chụp lệch góc |
+| Xoay ảnh | `cv2.getRotationMatrix2D`, `cv2.warpAffine`, `cv2.rotate` | mô phỏng chụp lệch góc, ảnh lộn ngược |
 | Biến đổi phối cảnh | `cv2.getPerspectiveTransform`, `cv2.warpPerspective` | mô phỏng chụp nghiêng |
 | Đổi sáng theo dải | nhân mảng với `np.linspace` | mô phỏng ánh sáng không đều |
 | Vẽ ảnh tổng hợp | `cv2.line`, `cv2.circle`, `cv2.ellipse`, `cv2.putText` | tạo phiếu SBD giả để kiểm thử |
+
+### A.11. Phát hiện ảnh tờ phiếu bị xoay 180°
+
+Lưới SBD không đối xứng qua tâm: hàng 0 nằm trên, hàng 9 nằm dưới, cột 0 nằm trái.
+Nếu ảnh bị xoay 180°, module sẽ đọc hàng thành `9 − r`, cột thành `5 − c` và trả về
+một số báo danh **sai** (ví dụ `240715` thành `482957`). Ảnh tờ phiếu còn một dấu
+hiệu định hướng không đối xứng: **dải khung ghi 6 chữ số** nằm ngay phía trên lưới
+SBD (cách đáy lưới phía trên khoảng 0.45–1.45 chiều cao ô), còn ngay phía dưới lưới
+là khoảng giấy trắng.
+
+Cách phát hiện (`locate.is_upside_down`):
+
+1. Mở rộng phép nắn phẳng lưới thêm `1.6 × chiều cao ô` về cả hai phía
+   (`shift @ grid.to_rect`), cắt hai dải cùng chiều rộng với lưới:
+   - dải trên: từ `top − 1.45·cell_h` đến `top − 0.45·cell_h`;
+   - dải dưới: từ `bottom + 0.45·cell_h` đến `bottom + 1.45·cell_h`.
+2. Tính mật độ mực mỗi dải (điểm ảnh tối hơn `0.82 × nền`). Phiếu mẫu cho dải trên
+   ≈ 0.19–0.22, dải dưới ≈ 0.00; ảnh lộn ngược thì ngược lại.
+3. Nếu `dải_dưới ≥ 0.06` và `dải_trên ≤ 0.04` → ảnh bị xoay 180°.
+
+Khi đó `recognize_sheet` lật ảnh bằng `cv2.rotate(img, cv2.ROTATE_180)`, dò lưới và
+nhận diện trên ảnh đã lật, rồi đổi toạ độ về ảnh gốc:
+
+```
+x_gốc = (W − 1) − x_lật ,   y_gốc = (H − 1) − y_lật
+region_gốc = (W − x_lật − w , H − y_lật − h , w , h)
+```
+
+Ảnh vùng SBD đã cắt sẵn (không có dải khung ghi số) không đủ thông tin để phát hiện
+180°, nên `recognize_sbd` giả định ảnh đã đúng chiều.
 
 ---
 
@@ -357,8 +414,8 @@ kiểm tra tính hợp lệ.
 ```
 sbd/
   __init__.py     API công khai: recognize_sbd, recognize_sheet, locate_sbd_region, ...
-  locate.py       định vị lưới + cắt vùng SBD (xử lý ảnh, hình thái học, phối cảnh)
-  recognize.py    chấm mật độ tô, tổng hợp chuỗi SBD
+  locate.py       định vị lưới 6 cột + cắt vùng SBD + phát hiện ảnh lộn ngược
+  recognize.py    chấm mật độ tô, độ đậm, tổng hợp chuỗi SBD
   visualize.py    vẽ kết quả lên ảnh
   cli.py          giao diện dòng lệnh (argparse)
 ```
@@ -371,8 +428,12 @@ Các đặc điểm Python được sử dụng:
 - **Type hints** (`np.ndarray | None`, `tuple[int, int, int, int]`) giúp đọc hiểu và
   kiểm tra kiểu tĩnh.
 - **Virtual environment** (`python -m venv .venv`) cô lập thư viện; cài đặt bằng
-  `pip install -r requirements.txt`.
-- **pytest** cho kiểm thử tự động (`tests/test_locate.py`, `tests/test_recognize.py`).
+  `pip install -r requirements.txt` (chạy module) và `pip install -r requirements-dev.txt`
+  (thêm pytest để chạy kiểm thử).
+- **pytest** cho kiểm thử tự động (`tests/test_recognize.py`, `tests/test_locate.py`,
+  `tests/test_cli.py`); CI chạy pytest trên GitHub Actions (`.github/workflows/tests.yml`).
+- **Xử lý lỗi đầu vào**: `to_bgr` kiểm tra `None`, ảnh rỗng, số kênh màu và ném
+  `ValueError` với thông báo rõ ràng; `cli._imread` trả `None` cho tệp rỗng.
 
 ### B.2. NumPy — mảng đa chiều và phép toán vector hoá
 
@@ -382,12 +443,13 @@ Các đặc điểm Python được sử dụng:
 |---|---|---|
 | `img.shape` | `(H, W, 3)` hoặc `(H, W)` | `gray.shape` |
 | `img[y, x]`, `img[y0:y1, x0:x1]` | lấy điểm ảnh / vùng ảnh | cắt vùng SBD, lòng ô |
-| `a < b`, `a > b` | so sánh từng phần tử → mảng bool | `gray < paper * DARK_RATIO` |
-| `&`, `|`, `~` | AND / OR / NOT trên mảng bool | `(dark) & ~pink` |
+| `a < b`, `a > b` | so sánh từng phần tử → mảng bool | `gray < limit` |
+| `&`, `|`, `~` | AND / OR / NOT trên mảng bool | `(gray < limit) & ~pink` |
 | `arr.mean()`, `arr.sum(axis=...)` | trung bình / tổng theo trục | mật độ tô, profile |
-| `np.percentile(a, 90)` | percentile | `paper` |
+| `np.percentile(a, 90)` | percentile | `paper` trong `ink_mask`, `_box_strip_ink` |
 | `np.where(cond, a, b)` | chọn theo điều kiện | dựng mặt nạ từng thành phần |
-| `np.argmax(a)` | vị trí giá trị lớn nhất | chọn hàng theo cột |
+| `np.flatnonzero(a)`, `np.argsort(a)` | chỉ số phần tử khác 0 / sắp xếp | chọn ô theo cột khi một cột tô nhiều ô |
+| `np.clip(a, 0, 1)` | chặn giá trị trong đoạn | tính `depth` |
 | `np.nonzero(a)` | toạ độ các phần tử khác 0 | trọng tâm vết tô |
 | `np.linalg.inv(M)` | ma trận nghịch đảo | đổi toạ độ về ảnh gốc |
 | `M @ v` | nhân ma trận với vector | `grid.to_source @ [x, y, 1]` |
@@ -410,21 +472,22 @@ trừ toạ độ dùng `float32`.
 | `cv2.contourArea`, `cv2.arcLength` | diện tích, chu vi contour | `locate` |
 | `cv2.approxPolyDP`, `cv2.isContourConvex` | xấp xỉ đa giác, kiểm tra lồi | `locate._quad_from_contour` |
 | `cv2.getPerspectiveTransform`, `cv2.warpPerspective` | biến đổi phối cảnh, nắn phẳng | `locate`, `recognize` |
-| `cv2.boundingRect` | hộp bao | `locate.locate_sbd_region` |
+| `cv2.boundingRect` | hộp bao | `locate.region_from_grid` |
 | `cv2.split` | tách kênh B, G, R | `recognize._recognize_grid` |
+| `cv2.rotate` (`ROTATE_180`) | lật ảnh 180° | `recognize._recognize_upside_down` |
 | `cv2.line`, `cv2.circle`, `cv2.ellipse`, `cv2.putText`, `cv2.polylines` | vẽ | `visualize.draw_result`, kiểm thử |
 | `cv2.GaussianBlur`, `cv2.warpAffine`, `cv2.getRotationMatrix2D` | lọc mờ, xoay ảnh | kiểm thử |
 
 ### B.4. Quy trình xử lý tổng quát của module
 
 ```
-Ảnh đầu vào (vùng SBD hoặc toàn tờ phiếu)
+Ảnh đầu vào (vùng SBD hoặc toàn tờ phiếu) ──► kiểm tra hợp lệ (to_bgr)
         │
         ▼
 Chuyển ảnh xám ──► Ước lượng nền giấy (MORPH_CLOSE) ──► Mặt nạ mực in
-        │
+        │           (thử nhân min_k = 9, 19, 31 nếu chưa ra lưới)
         ▼
-Thành phần liên thông (connectedComponentsWithStats)
+Thành phần liên thông (connectedComponentsWithStats) — chỉ xét trong hộp bao
         │  lọc kích thước
         ▼
 Contour ngoài ──► approxPolyDP ──► tứ giác 4 đỉnh
@@ -434,26 +497,33 @@ Nắn phẳng phối cảnh (getPerspectiveTransform + warpPerspective)
         │
         ▼
 Tìm đường kẻ dọc (MORPH_OPEN, nhân dọc) ──► số cột = số đường − 1
+Kiểm tra khoảng cách đều, đúng 6 cột
 Kiểm tra 9 đường ngang cách đều           ──► hợp lệ 10 hàng?
-        │  (ưu tiên 6 cột, trái nhất)
+        │  (nhiều lưới 6 cột -> lấy lưới trái nhất)
         ▼
 Lưới SBD: quad, cols, x_lines, y_lines, ma trận thuận/nghịch
         │
-        ├──► Cắt vùng SBD: boundingRect(quad) + lề 8%  (yêu cầu c)
+        ├──► Vùng SBD: boundingRect(quad) + lề 8%  (yêu cầu c)
+        │
+        ├──► (chỉ recognize_sheet) dải khung ghi số trên/dưới lưới
+        │      └─ nếu dải dưới có mực, dải trên trắng -> lật 180° rồi làm lại
+        ▼
+Nắn phẳng ảnh màu ──► background = MORPH_CLOSE (nhân ≈ 1.6 × chiều cao ô)
         │
         ▼
-Nắn phẳng ảnh màu ──► paper = percentile 90
+Mặt nạ "tô" = (xám < 0.83·background) & không phải mực hồng
         │
         ▼
-Mặt nạ "tô" = (xám < 0.75·paper) & không phải mực hồng
+Mỗi ô: bỏ 18% viền ──► score = tỉ lệ điểm tô, depth = độ đậm trung bình
         │
-        ▼
-Mỗi ô: bỏ 18% viền ──► score = tỉ lệ điểm tô
-        │
+        ├──► tổng số ô tô > 12  -> SBDUnreadableError
         ├──► score ≥ 0.25: trọng tâm vùng tô ──► đổi về ảnh gốc ──► toạ độ (yêu cầu a)
         │
         ▼
-Mỗi cột: hàng có score lớn nhất ──► chuỗi số báo danh (yêu cầu b)
+Mỗi cột: 0 ô -> '?'; 1 ô -> chữ số; nhiều ô -> ô đậm hơn hẳn hoặc '*'
+        │
+        ▼
+Chuỗi số báo danh (yêu cầu b)
 ```
 
 ### B.5. Cài đặt và chạy thử
@@ -461,9 +531,9 @@ Mỗi cột: hàng có score lớn nhất ──► chuỗi số báo danh (yêu
 ```bash
 python -m venv .venv
 .venv\Scripts\activate            # Windows; Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # gồm cả requirements.txt và pytest
 
-python -m pytest -q                                   # 33 test
+python -m pytest -q                                   # 53 test
 python -m sbd.cli samples/sample_sbd.png              # SBD: 000319
 python -m sbd.cli samples/full_sheet_marked.png --sheet   # SBD: 240715
 ```
@@ -496,7 +566,8 @@ tự B, G, R. Khi cần dùng với thư viện khác (PIL, matplotlib) phải �
 **2. Vì sao dùng phép đóng (closing) để ước lượng nền giấy mà không dùng ngưỡng cố định?**
 Vì nền giấy trong ảnh chụp có thể sáng tối không đều. Phép đóng với nhân lớn hơn nét
 in sẽ "xoá" mực in khỏi nền, để lại bản đồ độ sáng của giấy; lấy hiệu `nền − ảnh`
-cho ra mực in với ngưỡng thích nghi theo từng vùng.
+cho ra mực in với ngưỡng thích nghi theo từng vùng. Nhân phải lớn hơn cả vết tô kín
+ô: với ảnh vùng SBD cắt sẵn (nhỏ), nhân 9 px không đủ nên module thử thêm 19, 31 px.
 
 **3. Vì sao dùng phép mở với nhân dài theo chiều dọc để tìm đường kẻ dọc?**
 Phép mở loại mọi cấu trúc không chứa trọn nhân. Nhân `(1, 0.3·H)` chỉ nằm vừa trong
@@ -512,17 +583,18 @@ làm đỉnh profile nhòe và lan rộng.
 **5. Vì sao loại mực hồng khi chấm ô?**
 Nét kẻ, ô tròn và chữ số in sẵn màu hồng cũng "tối" hơn giấy nên nếu chỉ ngưỡng theo
 độ xám, ô trống sẽ có mật độ tô giả. Lọc theo quan hệ kênh màu `R−G`, `R−B` loại
-được mực in màu, giữ lại vết tô chì/bút đen.
+được mực in màu, giữ lại vết tô chì/bút đen. Với ảnh xám, thông tin màu không còn
+nên mọi ô tròn đều bị tính là "tô"; khi đó tổng số ô vượt 12 và module báo
+`SBDUnreadableError` thay vì trả số sai.
 
 **6. Vì sao bỏ 18% viền mỗi ô khi tính mật độ?**
 Vùng sát viền chứa đường kẻ ô (và có thể bị lệch 1–2 px do nắn phẳng); bỏ viền giúp
 `score` chỉ phản ánh vùng lòng ô nơi chứa ô tròn và vết tô.
 
-**7. Vì sao ưu tiên lưới 6 cột?**
+**7. Vì sao chỉ nhận lưới đúng 6 cột?**
 Trên phiếu mẫu có hai lưới 10 hàng: "7. Số báo danh" (6 cột) và "8. Mã đề thi"
-(3 cột, bị loại vì nằm ngoài khoảng 4–9 cột). Ưu tiên 6 cột giúp luôn chọn đúng
-lưới SBD; nếu phiếu khác chỉ có một lưới 4–9 cột thì module vẫn nhận theo lưới
-ngoài cùng bên trái.
+(3 cột). Yêu cầu đúng 6 cột vừa loại lưới "Mã đề thi", vừa tránh trả về chuỗi thiếu
+chữ số nếu ảnh bị mất một cột (lưới 5 cột bị loại, module báo `SBDNotFoundError`).
 
 **8. Vì sao dùng `RETR_EXTERNAL` khi tìm contour?**
 Chỉ cần đường bao ngoài cùng của thành phần mực in để xấp xỉ tứ giác; bỏ qua các
@@ -537,3 +609,22 @@ Là giải thuật Douglas–Peucker: nối hai điểm đầu–cuối của đ
 `getPerspectiveTransform` trả về ma trận 3×3; nghịch đảo bằng NumPy ngắn gọn, chính
 xác và đã được kiểm chứng. Với điểm ảnh `(x, y)` trong ảnh nắn phẳng, nhân ma trận
 nghịch đảo rồi chia cho thành phần thứ ba (`w'`) cho toạ độ trong ảnh gốc.
+
+**11. Vì sao `recognize_sheet` chỉ dò lưới một lần mà không cắt vùng SBD rồi dò lại?**
+Cắt vùng SBD cho ra ảnh nhỏ (≈ 130 × 258 px). Trên ảnh nhỏ, nhân đóng mặc định co
+còn 9 px, nhỏ hơn vết tô kín ô (≈ 13–21 px): vết tô bị loại khỏi mặt nạ mực in, nét
+kẻ quanh ô bị đứt và lưới không còn là một thành phần liên thông → dò lại thất bại
+khi ô được tô kín. Dò một lần trên ảnh gốc (nhân 19 px) rồi nhận diện trực tiếp theo
+lưới đó tránh hẳn vấn đề; `crop_sbd_region` vẫn dùng để lấy ảnh vùng SBD khi cần.
+
+**12. Khi một cột bị tô nhiều ô thì xử lý thế nào?**
+Không dùng `argmax` một cách mù quáng (tô 2 ô vẫn ra 1 số, vết tẩy nhạt có thể thắng
+vết tô thật). Module tính thêm `depth` (độ đậm trung bình): nếu một ô đậm hơn hẳn
+(gấp ≥ 1.5 lần ô kế tiếp) thì chọn ô đó; nếu các ô tương đương thì cột nhận `'*'`
+(mơ hồ) để nơi gọi biết mà xử lý; cột không có ô nào là `'?'`.
+
+**13. Làm sao phát hiện ảnh tờ phiếu bị xoay 180°?**
+Dùng dải khung ghi 6 chữ số nằm ngay trên lưới SBD (xem mục A.11): phiếu đúng chiều
+có mực ở dải trên và giấy trắng ở dải dưới; ảnh lộn ngược thì ngược lại. Khi phát
+hiện, module lật ảnh bằng `cv2.rotate(..., ROTATE_180)`, nhận diện rồi đổi toạ độ về
+ảnh gốc bằng `(x, y) → (W−1−x, H−1−y)`.
